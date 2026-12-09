@@ -1,0 +1,363 @@
+package com.example.service
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.RemoveRedEye
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.StillnessApplication
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.OledBlack
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SageMist
+import com.example.ui.theme.SagePrimary
+import com.example.ui.theme.StillnessTheme
+import com.example.ui.theme.SubtleDimText
+import com.example.ui.theme.WarmOffWhite
+
+class BreakLockActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
+        )
+
+        val app = application as StillnessApplication
+        // Dismiss WindowManager overlay while full-screen BreakLockActivity is active
+        app.overlayController.dismissOverlay()
+
+        setContent {
+            StillnessTheme {
+                val liveState by app.coordinator.liveState.collectAsStateWithLifecycle()
+
+                LaunchedEffect(liveState.isOnBreak) {
+                    if (!liveState.isOnBreak) {
+                        finish()
+                    }
+                }
+
+                // Prevent backing out of the strict cooldown lock
+                BackHandler(enabled = true) {
+                    goHome()
+                }
+
+                BreakLockScreen(
+                    appName = liveState.breakReasonAppName,
+                    remainingSeconds = liveState.breakRemainingSeconds,
+                    totalSeconds = liveState.breakTotalSeconds,
+                    reminderMessage = liveState.reminderMessage,
+                    showEyeCareTips = liveState.showEyeCareTips,
+                    onGoHome = { goHome() }
+                )
+            }
+        }
+    }
+
+    private fun goHome() {
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        startActivity(homeIntent)
+        finish()
+    }
+}
+
+@Composable
+private fun BreakLockScreen(
+    appName: String,
+    remainingSeconds: Int,
+    totalSeconds: Int,
+    reminderMessage: String,
+    showEyeCareTips: Boolean,
+    onGoHome: () -> Unit
+) {
+    val progress = if (totalSeconds > 0) {
+        (remainingSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "breath")
+    val breathScale by infiniteTransition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breathScale"
+    )
+
+    val mins = remainingSeconds / 60
+    val secs = remainingSeconds % 60
+    val formattedTimer = String.format("%02d:%02d", mins, secs)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OledBlack)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top lock badge + thumbnail
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Surface(
+                    shape = CircleShape,
+                    color = SageContainer,
+                    border = BorderStroke(1.dp, ObsidianBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = stringResource(R.string.cd_lock_badge),
+                            tint = SagePrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "STRICT COOLDOWN ACTIVE",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SageMist
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp),
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    colors = CardDefaults.cardColors(containerColor = ObsidianElevated)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_wellness_thumbnail_1796750600621),
+                            contentDescription = stringResource(R.string.cd_wellness_thumbnail),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            OledBlack.copy(alpha = 0.72f)
+                                        )
+                                    )
+                                )
+                        )
+                        Text(
+                            text = if (appName.isNotBlank()) {
+                                "$appName paused for eye rest"
+                            } else {
+                                "Take a mindful pause"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = WarmOffWhite,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(14.dp)
+                        )
+                    }
+                }
+            }
+
+            // Center countdown ring
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(vertical = 24.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size((210 * breathScale).dp)
+                ) {
+                    CircularProgressIndicator(
+                        progress = { 1f },
+                        modifier = Modifier.fillMaxSize(),
+                        color = ObsidianBorder,
+                        strokeWidth = 6.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                    CircularProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxSize(),
+                        color = SagePrimary,
+                        strokeWidth = 6.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = formattedTimer,
+                            style = MaterialTheme.typography.displayLarge,
+                            color = WarmOffWhite,
+                            modifier = Modifier.testTag("break_lock_countdown")
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "REST YOUR EYES",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SagePrimary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Text(
+                    text = reminderMessage,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = SageMist,
+                    textAlign = TextAlign.Center
+                )
+
+                if (showEyeCareTips) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = ObsidianElevated,
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RemoveRedEye,
+                                contentDescription = null,
+                                tint = SagePrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "20-20-20 Eye Wellness: Look away at something 20 feet away, blink slowly, and roll your shoulders.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom Home return (no skip option!)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = onGoHome,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("break_lock_home_button"),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SagePrimary,
+                        contentColor = OledBlack
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Home,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        text = "Return to Home Screen",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Cooldown cannot be skipped. Monitored apps remain locked.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SubtleDimText,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,371 @@
+package com.example.domain
+
+import android.content.Context
+import android.content.Intent
+import com.example.data.local.MonitoredAppEntity
+import com.example.data.preferences.WellnessSettings
+import com.example.data.preferences.WellnessSettingsRepository
+import com.example.data.repository.WellnessRepository
+import com.example.service.BreakLockActivity
+import com.example.service.BreakOverlayController
+import com.example.service.NotificationHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
+
+interface FocusServiceBridge {
+    fun performHomeReturn()
+}
+
+class SessionMonitorCoordinator(
+    private val context: Context,
+    private val settingsRepository: WellnessSettingsRepository,
+    private val wellnessRepository: WellnessRepository,
+    private val notificationHelper: NotificationHelper,
+    private val overlayController: BreakOverlayController
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _liveState = MutableStateFlow(LiveMonitorState())
+    val liveState: StateFlow<LiveMonitorState> = _liveState.asStateFlow()
+
+    @Volatile
+    private var currentSettings: WellnessSettings = WellnessSettings()
+
+    @Volatile
+    private var monitoredAppsMap: Map<String, MonitoredAppEntity> = emptyMap()
+
+    @Volatile
+    private var serviceBridge: FocusServiceBridge? = null
+
+    @Volatile
+    private var currentForegroundPackage: String? = null
+
+    @Volatile
+    private var trackedAppPackage: String? = null
+
+    @Volatile
+    private var trackedAppName: String? = null
+
+    @Volatile
+    private var continuousElapsedSeconds: Int = 0
+
+    @Volatile
+    private var lastLeftMonitoredAtMillis: Long = 0L
+
+    @Volatile
+    private var isScreenInteractive: Boolean = true
+
+    init {
+        observeConfig()
+        startTickerLoop()
+    }
+
+    fun attachService(bridge: FocusServiceBridge) {
+        serviceBridge = bridge
+        _liveState.update { it.copy(isServiceConnected = true) }
+    }
+
+    fun detachService() {
+        serviceBridge = null
+        _liveState.update { it.copy(isServiceConnected = false) }
+    }
+
+    fun onScreenStateChanged(interactive: Boolean) {
+        isScreenInteractive = interactive
+        if (!interactive && trackedAppPackage != null) {
+            lastLeftMonitoredAtMillis = System.currentTimeMillis()
+        }
+    }
+
+    fun onForegroundPackageChanged(packageName: String) {
+        if (packageName == "com.android.systemui") return
+
+        currentForegroundPackage = packageName
+        val settings = currentSettings
+        val monitored = monitoredAppsMap[packageName]
+
+        // Check active strict break cooldown first
+        val now = System.currentTimeMillis()
+        if (settings.breakEndTimestampMillis > now) {
+            if (monitored != null) {
+                enforceStrictBreakLock(monitored.appName)
+            }
+            return
+        }
+
+        if (!settings.isMonitoringEnabled) {
+            resetTrackingState()
+            return
+        }
+
+        if (monitored != null) {
+            if (trackedAppPackage == null && lastLeftMonitoredAtMillis > 0L) {
+                val awayMillis = now - lastLeftMonitoredAtMillis
+                if (awayMillis > settings.graceResetSeconds * 1000L) {
+                    continuousElapsedSeconds = 0
+                }
+            }
+            trackedAppPackage = monitored.packageName
+            trackedAppName = monitored.appName
+            lastLeftMonitoredAtMillis = 0L
+            publishSnapshot()
+        } else {
+            if (trackedAppPackage != null) {
+                trackedAppPackage = null
+                lastLeftMonitoredAtMillis = now
+                publishSnapshot()
+            }
+        }
+    }
+
+    fun triggerTestBreak(durationSeconds: Int = 15) {
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val endMillis = now + durationSeconds * 1000L
+            val settings = currentSettings
+            settingsRepository.startBreakCooldown(
+                endTimestampMillis = endMillis,
+                durationSeconds = durationSeconds,
+                appName = "Test Session"
+            )
+            notificationHelper.clearLiveTimerNotification()
+            notificationHelper.sendBreakReminderNotification(
+                appName = "Test Session",
+                reminderMessage = settings.reminderMessage,
+                breakMinutes = (durationSeconds / 60).coerceAtLeast(1),
+                playSound = settings.soundOnBreak,
+                vibrate = settings.vibrateOnBreak
+            )
+            enforceBreakPresentation(
+                appName = "Test Session",
+                remainingSeconds = durationSeconds,
+                totalSeconds = durationSeconds,
+                settings = settings
+            )
+        }
+    }
+
+    private fun observeConfig() {
+        scope.launch {
+            combine(
+                settingsRepository.settingsFlow,
+                wellnessRepository.observeEnabledApps()
+            ) { settings, apps ->
+                settings to apps
+            }.collect { (settings, apps) ->
+                currentSettings = settings
+                monitoredAppsMap = apps.associateBy { it.packageName }
+
+                val currentPkg = currentForegroundPackage
+                if (currentPkg != null && !monitoredAppsMap.containsKey(currentPkg) && trackedAppPackage == currentPkg) {
+                    trackedAppPackage = null
+                    lastLeftMonitoredAtMillis = System.currentTimeMillis()
+                }
+                publishSnapshot()
+            }
+        }
+    }
+
+    private fun startTickerLoop() {
+        scope.launch {
+            while (isActive) {
+                delay(1000L)
+                tickOneSecond()
+            }
+        }
+    }
+
+    private suspend fun tickOneSecond() {
+        val settings = currentSettings
+        val now = System.currentTimeMillis()
+
+        // 1. Handle active break cooldown
+        if (settings.breakEndTimestampMillis > 0L) {
+            val remainingMillis = settings.breakEndTimestampMillis - now
+            if (remainingMillis <= 0L) {
+                settingsRepository.clearBreakCooldown()
+                overlayController.dismissOverlay()
+                notificationHelper.clearBreakNotification()
+                publishSnapshot()
+            } else {
+                val remainingSec = ceil(remainingMillis / 1000.0).toInt().coerceAtLeast(1)
+                val totalSec = settings.breakDurationSnapshotSeconds.coerceAtLeast(remainingSec)
+                overlayController.updateRemainingSeconds(
+                    remainingSeconds = remainingSec,
+                    totalSeconds = totalSec,
+                    appName = settings.lastBrokenAppName,
+                    reminderMessage = settings.reminderMessage,
+                    showEyeCareTips = settings.showEyeCareTips
+                )
+                val fgPkg = currentForegroundPackage
+                if (fgPkg != null && monitoredAppsMap.containsKey(fgPkg)) {
+                    enforceStrictBreakLock(monitoredAppsMap[fgPkg]?.appName ?: "")
+                }
+                publishSnapshot()
+            }
+            return
+        }
+
+        // 2. If monitoring disabled, ensure clean state
+        if (!settings.isMonitoringEnabled) {
+            if (continuousElapsedSeconds > 0) {
+                resetTrackingState()
+            }
+            return
+        }
+
+        // 3. Increment continuous usage if user is actively inside a monitored app with screen on
+        val activePkg = trackedAppPackage
+        val activeName = trackedAppName
+        if (activePkg != null && activeName != null && isScreenInteractive) {
+            if (!monitoredAppsMap.containsKey(activePkg)) {
+                resetTrackingState()
+                return
+            }
+
+            continuousElapsedSeconds += 1
+            val limitSeconds = settings.sessionLimitMinutes * 60
+
+            if (settings.showLiveTimerNotification) {
+                notificationHelper.updateLiveTimerNotification(
+                    appName = activeName,
+                    elapsedSeconds = continuousElapsedSeconds,
+                    limitSeconds = limitSeconds
+                )
+            } else {
+                notificationHelper.clearLiveTimerNotification()
+            }
+
+            if (continuousElapsedSeconds >= limitSeconds) {
+                val triggeredDuration = continuousElapsedSeconds
+                val breakSec = settings.breakDurationMinutes * 60
+                val endMillis = now + breakSec * 1000L
+
+                continuousElapsedSeconds = 0
+                trackedAppPackage = null
+                trackedAppName = null
+                lastLeftMonitoredAtMillis = 0L
+
+                notificationHelper.clearLiveTimerNotification()
+                settingsRepository.startBreakCooldown(
+                    endTimestampMillis = endMillis,
+                    durationSeconds = breakSec,
+                    appName = activeName
+                )
+                wellnessRepository.recordBreak(
+                    packageName = activePkg,
+                    appName = activeName,
+                    usageDurationSeconds = triggeredDuration,
+                    breakDurationSeconds = breakSec
+                )
+                notificationHelper.sendBreakReminderNotification(
+                    appName = activeName,
+                    reminderMessage = settings.reminderMessage,
+                    breakMinutes = settings.breakDurationMinutes,
+                    playSound = settings.soundOnBreak,
+                    vibrate = settings.vibrateOnBreak
+                )
+                enforceBreakPresentation(
+                    appName = activeName,
+                    remainingSeconds = breakSec,
+                    totalSeconds = breakSec,
+                    settings = settings
+                )
+            }
+            publishSnapshot()
+        } else if (continuousElapsedSeconds > 0 && lastLeftMonitoredAtMillis > 0L) {
+            val awayMillis = now - lastLeftMonitoredAtMillis
+            if (awayMillis >= settings.graceResetSeconds * 1000L) {
+                resetTrackingState()
+            } else {
+                publishSnapshot()
+            }
+        }
+    }
+
+    private fun enforceStrictBreakLock(attemptedAppName: String) {
+        val settings = currentSettings
+        val remainingMillis = (settings.breakEndTimestampMillis - System.currentTimeMillis()).coerceAtLeast(1000L)
+        val remainingSec = ceil(remainingMillis / 1000.0).toInt()
+        val totalSec = settings.breakDurationSnapshotSeconds.coerceAtLeast(remainingSec)
+        val displayApp = attemptedAppName.ifBlank { settings.lastBrokenAppName }
+
+        enforceBreakPresentation(
+            appName = displayApp,
+            remainingSeconds = remainingSec,
+            totalSeconds = totalSec,
+            settings = settings
+        )
+    }
+
+    private fun enforceBreakPresentation(
+        appName: String,
+        remainingSeconds: Int,
+        totalSeconds: Int,
+        settings: WellnessSettings
+    ) {
+        // 1. Exit the monitored app back to Home
+        serviceBridge?.performHomeReturn()
+
+        // 2. Show non-dismissible system overlay if permission is granted
+        overlayController.showBreakOverlay(
+            appName = appName,
+            remainingSeconds = remainingSeconds,
+            totalSeconds = totalSeconds,
+            reminderMessage = settings.reminderMessage,
+            showEyeCareTips = settings.showEyeCareTips
+        )
+
+        // 3. Also bring up full-screen BreakLockActivity for distraction-free OLED lock experience
+        val intent = Intent(context, BreakLockActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    private fun resetTrackingState() {
+        trackedAppPackage = null
+        trackedAppName = null
+        continuousElapsedSeconds = 0
+        lastLeftMonitoredAtMillis = 0L
+        notificationHelper.clearLiveTimerNotification()
+        publishSnapshot()
+    }
+
+    private fun publishSnapshot() {
+        val settings = currentSettings
+        val now = System.currentTimeMillis()
+        val remainingMillis = (settings.breakEndTimestampMillis - now).coerceAtLeast(0L)
+        val isOnBreak = remainingMillis > 0L
+        val breakRemSec = if (isOnBreak) ceil(remainingMillis / 1000.0).toInt() else 0
+
+        _liveState.value = LiveMonitorState(
+            isServiceConnected = serviceBridge != null,
+            isMonitoringEnabled = settings.isMonitoringEnabled,
+            activePackageName = trackedAppPackage,
+            activeAppName = trackedAppName,
+            elapsedSeconds = continuousElapsedSeconds,
+            sessionLimitSeconds = settings.sessionLimitMinutes * 60,
+            isOnBreak = isOnBreak,
+            breakRemainingSeconds = breakRemSec,
+            breakTotalSeconds = settings.breakDurationSnapshotSeconds.coerceAtLeast(1),
+            breakReasonAppName = settings.lastBrokenAppName,
+            reminderMessage = settings.reminderMessage,
+            showEyeCareTips = settings.showEyeCareTips
+        )
+    }
+}

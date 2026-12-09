@@ -1,0 +1,311 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.service.BreakLockActivity
+import com.example.ui.screens.AppsPickerScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.MutedSlateSage
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.OledBlack
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SagePrimary
+
+object StillnessRoutes {
+    const val ROUTE_DASHBOARD = "dashboard"
+    const val ROUTE_APPS = "apps"
+    const val ROUTE_SETTINGS = "settings"
+}
+
+private data class NavDestinationItem(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val NAV_ITEMS = listOf(
+    NavDestinationItem(
+        route = StillnessRoutes.ROUTE_DASHBOARD,
+        labelRes = R.string.nav_dashboard,
+        selectedIcon = Icons.Filled.Shield,
+        unselectedIcon = Icons.Outlined.Shield,
+        testTag = "nav_dashboard"
+    ),
+    NavDestinationItem(
+        route = StillnessRoutes.ROUTE_APPS,
+        labelRes = R.string.nav_apps,
+        selectedIcon = Icons.Filled.Apps,
+        unselectedIcon = Icons.Outlined.Apps,
+        testTag = "nav_apps"
+    ),
+    NavDestinationItem(
+        route = StillnessRoutes.ROUTE_SETTINGS,
+        labelRes = R.string.nav_settings,
+        selectedIcon = Icons.Filled.Tune,
+        unselectedIcon = Icons.Outlined.Tune,
+        testTag = "nav_settings"
+    )
+)
+
+@Composable
+fun StillnessApp(viewModel: WellnessViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val navController = rememberNavController()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { viewModel.refreshPermissions() }
+    )
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissions()
+                viewModel.refreshInstalledApps()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route ?: StillnessRoutes.ROUTE_DASHBOARD
+
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OledBlack)
+    ) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = OledBlack,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (!useNavigationRail) {
+                    androidx.compose.foundation.layout.Column {
+                        HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
+                        NavigationBar(
+                            containerColor = ObsidianSurface,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            NAV_ITEMS.forEach { item ->
+                                val selected = currentRoute == item.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(item.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = stringResource(item.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(item.labelRes)) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = SagePrimary,
+                                        selectedTextColor = SagePrimary,
+                                        indicatorColor = SageContainer,
+                                        unselectedIconColor = MutedSlateSage,
+                                        unselectedTextColor = MutedSlateSage
+                                    ),
+                                    modifier = Modifier.testTag(item.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavigationRail) {
+                    NavigationRail(
+                        containerColor = ObsidianSurface
+                    ) {
+                        NAV_ITEMS.forEach { item ->
+                            val selected = currentRoute == item.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateToTab(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = stringResource(item.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = SagePrimary,
+                                    selectedTextColor = SagePrimary,
+                                    indicatorColor = SageContainer,
+                                    unselectedIconColor = MutedSlateSage,
+                                    unselectedTextColor = MutedSlateSage
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = StillnessRoutes.ROUTE_DASHBOARD,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable(StillnessRoutes.ROUTE_DASHBOARD) {
+                        DashboardScreen(
+                            state = uiState,
+                            onToggleMonitoring = viewModel::setMonitoringEnabled,
+                            onNavigateToApps = { navigateToTab(StillnessRoutes.ROUTE_APPS) },
+                            onNavigateToSettings = { navigateToTab(StillnessRoutes.ROUTE_SETTINGS) },
+                            onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
+                            onOpenOverlaySettings = { openOverlaySettings(context) },
+                            onOpenUsageSettings = { openUsageAccessSettings(context) },
+                            onRequestNotificationPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    openAppNotificationSettings(context)
+                                }
+                            },
+                            onOpenBreakLockScreen = {
+                                context.startActivity(
+                                    Intent(context, BreakLockActivity::class.java)
+                                )
+                            }
+                        )
+                    }
+
+                    composable(StillnessRoutes.ROUTE_APPS) {
+                        AppsPickerScreen(
+                            state = uiState,
+                            onSearchQueryChange = viewModel::onSearchQueryChange,
+                            onFilterSelectedChange = viewModel::onShowOnlySelectedChange,
+                            onToggleApp = viewModel::toggleAppMonitored
+                        )
+                    }
+
+                    composable(StillnessRoutes.ROUTE_SETTINGS) {
+                        SettingsScreen(
+                            state = uiState,
+                            onUpdateSessionLimit = viewModel::updateSessionLimit,
+                            onUpdateBreakDuration = viewModel::updateBreakDuration,
+                            onUpdateGraceReset = viewModel::updateGraceReset,
+                            onUpdateReminderMessage = viewModel::updateReminderMessage,
+                            onResetReminderMessage = viewModel::resetReminderMessageToDefault,
+                            onToggleEyeCareTips = viewModel::toggleEyeCareTips,
+                            onToggleVibrateOnBreak = viewModel::toggleVibrateOnBreak,
+                            onToggleSoundOnBreak = viewModel::toggleSoundOnBreak,
+                            onToggleLiveTimerNotification = viewModel::toggleLiveTimerNotification,
+                            onToggleLockSettingsDuringBreak = viewModel::toggleLockSettingsDuringBreak,
+                            onTestBreak = viewModel::triggerTestBreak,
+                            onClearHistory = viewModel::clearBreakHistory
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun openAccessibilitySettings(context: Context) {
+    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openOverlaySettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:${context.packageName}")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openUsageAccessSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openAppNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}

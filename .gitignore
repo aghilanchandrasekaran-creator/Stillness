@@ -1,0 +1,31 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+google-services.json
+*.jks
+*.keystore
+debug.keystore
+local.properties
+
+# Node / Web artifacts (if any tooling is added)
+node_modules/
+dist/
+
+# Gradle & Kotlin build caches
+.gradle/
+.kotlin/
+**/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+
+# IDE & OS files
+*.iml
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+.android-preview/
+.build-outputs/

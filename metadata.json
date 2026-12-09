@@ -1,0 +1,6 @@
+{
+  "name": "Stillness",
+  "description": "Minimalistic OLED-dark digital wellness guard that tracks continuous use of selected apps, exits to Home at your limit, and enforces eye-rest breaks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

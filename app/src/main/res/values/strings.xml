@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Stillness</string>
+    <string name="app_tagline">Quiet your screen, rest your eyes.</string>
+
+    <string name="accessibility_service_label">Stillness Focus Guard</string>
+    <string name="accessibility_service_description">Detects when a manually selected app stays open past your continuous session limit, returns you to the Home screen, and displays your eye-rest break cooldown overlay. All data stays strictly on your device.</string>
+
+    <string name="nav_dashboard">Focus</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="default_reminder_message">Time to rest your eyes. Step away from the screen, stretch, or look at something 20 feet away for a few minutes.</string>
+
+    <string name="notification_channel_monitor_name">Active Session Monitor</string>
+    <string name="notification_channel_monitor_desc">Shows your live continuous usage timer while a monitored app is open.</string>
+    <string name="notification_channel_break_name">Eye-Rest Break Reminders</string>
+    <string name="notification_channel_break_desc">Alerts you when your session limit is reached and prompts you to rest your eyes.</string>
+
+    <string name="cd_wellness_thumbnail">Calm digital wellness horizon illustration</string>
+    <string name="cd_back_button">Navigate back</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_lock_badge">Strict cooldown lock active</string>
+</resources>

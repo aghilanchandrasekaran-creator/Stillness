@@ -1,0 +1,228 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.StillnessApplication
+import com.example.data.local.BreakHistoryEntity
+import com.example.data.local.MonitoredAppEntity
+import com.example.data.preferences.WellnessSettings
+import com.example.data.preferences.WellnessSettingsRepository
+import com.example.data.repository.InstalledAppInfo
+import com.example.data.repository.WellnessRepository
+import com.example.domain.LiveMonitorState
+import com.example.domain.PermissionChecker
+import com.example.domain.PermissionStatus
+import com.example.domain.SessionMonitorCoordinator
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class WellnessUiState(
+    val settings: WellnessSettings = WellnessSettings(),
+    val liveState: LiveMonitorState = LiveMonitorState(),
+    val monitoredApps: List<MonitoredAppEntity> = emptyList(),
+    val installedApps: List<InstalledAppInfo> = emptyList(),
+    val isLoadingApps: Boolean = true,
+    val searchQuery: String = "",
+    val showOnlySelected: Boolean = false,
+    val todayBreaks: List<BreakHistoryEntity> = emptyList(),
+    val recentBreaks: List<BreakHistoryEntity> = emptyList(),
+    val permissionStatus: PermissionStatus = PermissionStatus()
+) {
+    val isSettingsLocked: Boolean
+        get() = liveState.isOnBreak && settings.lockSettingsDuringBreak
+
+    val filteredInstalledApps: List<InstalledAppInfo>
+        get() {
+            val enabledSet = monitoredApps.filter { it.isEnabled }.map { it.packageName }.toSet()
+            val query = searchQuery.trim().lowercase()
+            return installedApps
+                .map { it.copy(isMonitored = enabledSet.contains(it.packageName)) }
+                .filter { app ->
+                    val matchesFilter = !showOnlySelected || app.isMonitored
+                    val matchesQuery = query.isEmpty() ||
+                        app.appName.lowercase().contains(query) ||
+                        app.packageName.lowercase().contains(query)
+                    matchesFilter && matchesQuery
+                }
+        }
+}
+
+class WellnessViewModel(
+    application: Application,
+    private val settingsRepository: WellnessSettingsRepository,
+    private val wellnessRepository: WellnessRepository,
+    private val coordinator: SessionMonitorCoordinator
+) : AndroidViewModel(application) {
+
+    private val installedAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    private val isLoadingAppsFlow = MutableStateFlow(true)
+    private val searchQueryFlow = MutableStateFlow("")
+    private val showOnlySelectedFlow = MutableStateFlow(false)
+    private val permissionStatusFlow = MutableStateFlow(PermissionChecker.checkAll(application))
+
+    val uiState: StateFlow<WellnessUiState> = combine(
+        settingsRepository.settingsFlow,
+        coordinator.liveState,
+        wellnessRepository.observeEnabledApps(),
+        installedAppsFlow,
+        isLoadingAppsFlow,
+        searchQueryFlow,
+        showOnlySelectedFlow,
+        wellnessRepository.observeTodayBreaks(),
+        wellnessRepository.observeRecentBreaks(),
+        permissionStatusFlow
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        WellnessUiState(
+            settings = values[0] as WellnessSettings,
+            liveState = values[1] as LiveMonitorState,
+            monitoredApps = values[2] as List<MonitoredAppEntity>,
+            installedApps = values[3] as List<InstalledAppInfo>,
+            isLoadingApps = values[4] as Boolean,
+            searchQuery = values[5] as String,
+            showOnlySelected = values[6] as Boolean,
+            todayBreaks = values[7] as List<BreakHistoryEntity>,
+            recentBreaks = values[8] as List<BreakHistoryEntity>,
+            permissionStatus = values[9] as PermissionStatus
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = WellnessUiState(permissionStatus = PermissionChecker.checkAll(application))
+    )
+
+    init {
+        refreshInstalledApps()
+    }
+
+    fun refreshPermissions() {
+        permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
+    }
+
+    fun refreshInstalledApps() {
+        viewModelScope.launch {
+            isLoadingAppsFlow.value = true
+            val enabled = uiState.value.monitoredApps.map { it.packageName }.toSet()
+            installedAppsFlow.value = wellnessRepository.loadLaunchableApps(enabled)
+            isLoadingAppsFlow.value = false
+        }
+    }
+
+    fun onSearchQueryChange(query: String) {
+        searchQueryFlow.value = query
+    }
+
+    fun onShowOnlySelectedChange(onlySelected: Boolean) {
+        showOnlySelectedFlow.value = onlySelected
+    }
+
+    fun toggleAppMonitored(app: InstalledAppInfo) {
+        val currentlyEnabled = uiState.value.monitoredApps.any {
+            it.packageName == app.packageName && it.isEnabled
+        }
+        // Prevent removing a monitored app while a strict break lock is active
+        if (currentlyEnabled && uiState.value.isSettingsLocked) {
+            return
+        }
+        viewModelScope.launch {
+            wellnessRepository.setAppMonitored(
+                packageName = app.packageName,
+                appName = app.appName,
+                enabled = !currentlyEnabled
+            )
+        }
+    }
+
+    fun setMonitoringEnabled(enabled: Boolean) {
+        if (!enabled && uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setMonitoringEnabled(enabled)
+        }
+    }
+
+    fun updateSessionLimit(minutes: Int) {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setSessionLimitMinutes(minutes)
+        }
+    }
+
+    fun updateBreakDuration(minutes: Int) {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setBreakDurationMinutes(minutes)
+        }
+    }
+
+    fun updateGraceReset(seconds: Int) {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setGraceResetSeconds(seconds)
+        }
+    }
+
+    fun updateReminderMessage(message: String) {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setReminderMessage(message)
+        }
+    }
+
+    fun resetReminderMessageToDefault() {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setReminderMessage(WellnessSettings.DEFAULT_REMINDER_MESSAGE)
+        }
+    }
+
+    fun toggleEyeCareTips(enabled: Boolean) {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch { settingsRepository.setShowEyeCareTips(enabled) }
+    }
+
+    fun toggleVibrateOnBreak(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setVibrateOnBreak(enabled) }
+    }
+
+    fun toggleSoundOnBreak(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setSoundOnBreak(enabled) }
+    }
+
+    fun toggleLiveTimerNotification(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setShowLiveTimerNotification(enabled) }
+    }
+
+    fun toggleLockSettingsDuringBreak(enabled: Boolean) {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch { settingsRepository.setLockSettingsDuringBreak(enabled) }
+    }
+
+    fun triggerTestBreak() {
+        coordinator.triggerTestBreak(durationSeconds = 15)
+    }
+
+    fun clearBreakHistory() {
+        viewModelScope.launch {
+            wellnessRepository.clearBreakHistory()
+        }
+    }
+
+    class Factory(private val app: StillnessApplication) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return WellnessViewModel(
+                application = app,
+                settingsRepository = app.settingsRepository,
+                wellnessRepository = app.wellnessRepository,
+                coordinator = app.coordinator
+            ) as T
+        }
+    }
+}
