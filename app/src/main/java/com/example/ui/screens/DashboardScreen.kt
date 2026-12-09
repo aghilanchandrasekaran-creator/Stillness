@@ -206,6 +206,9 @@ fun DashboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -225,12 +228,15 @@ fun DashboardScreen(
                                 onClick = onNavigateToApps,
                                 border = BorderStroke(1.dp, ObsidianBorder),
                                 shape = MaterialTheme.shapes.small,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("dashboard_manage_apps_button")
                             ) {
                                 Text(
                                     text = if (state.monitoredApps.isEmpty()) "Select Apps" else "Manage",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = SagePrimary
+                                    color = SagePrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -837,6 +843,7 @@ private fun BreakHistoryRow(entry: BreakHistoryEntity) {
                     color = SubtleDimText
                 )
             }
+            Spacer(modifier = Modifier.width(10.dp))
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = ObsidianElevated,
@@ -846,6 +853,8 @@ private fun BreakHistoryRow(entry: BreakHistoryEntity) {
                     text = "${usageMins}m -> ${breakMins}m break",
                     style = MaterialTheme.typography.labelMedium,
                     color = SageMist,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }

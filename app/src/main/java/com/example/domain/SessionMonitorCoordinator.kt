@@ -65,6 +65,18 @@ class SessionMonitorCoordinator(
     @Volatile
     private var isScreenInteractive: Boolean = true
 
+    @Volatile
+    private var dailyLimitLockActive: Boolean = false
+
+    @Volatile
+    private var dailyLimitLockAppName: String = ""
+
+    @Volatile
+    private var dailyLimitUsedCount: Int = 0
+
+    @Volatile
+    private var dailyLimitMaxCount: Int = 0
+
     init {
         observeConfig()
         startTickerLoop()
@@ -109,6 +121,19 @@ class SessionMonitorCoordinator(
         }
 
         if (monitored != null) {
+            // Check daily open limit if configured (> 0)
+            val usedOpens = wellnessRepository.effectiveDailyOpenCount(monitored)
+            if (settings.maxDailyOpens > 0 && usedOpens >= settings.maxDailyOpens) {
+                resetTrackingState()
+                enforceDailyOpenLimitLock(
+                    appName = monitored.appName,
+                    usedOpens = usedOpens,
+                    maxOpens = settings.maxDailyOpens,
+                    settings = settings
+                )
+                return
+            }
+
             if (trackedAppPackage == null && lastLeftMonitoredAtMillis > 0L) {
                 val awayMillis = now - lastLeftMonitoredAtMillis
                 if (awayMillis > settings.graceResetSeconds * 1000L) {
@@ -126,6 +151,15 @@ class SessionMonitorCoordinator(
                 publishSnapshot()
             }
         }
+    }
+
+    fun clearDailyLimitPresentation() {
+        dailyLimitLockActive = false
+        dailyLimitLockAppName = ""
+        dailyLimitUsedCount = 0
+        dailyLimitMaxCount = 0
+        overlayController.dismissOverlay()
+        publishSnapshot()
     }
 
     fun triggerTestBreak(durationSeconds: Int = 15) {
@@ -257,6 +291,7 @@ class SessionMonitorCoordinator(
                 lastLeftMonitoredAtMillis = 0L
 
                 notificationHelper.clearLiveTimerNotification()
+                wellnessRepository.incrementDailyOpenCount(activePkg)
                 settingsRepository.startBreakCooldown(
                     endTimestampMillis = endMillis,
                     durationSeconds = breakSec,
@@ -337,6 +372,44 @@ class SessionMonitorCoordinator(
         runCatching { context.startActivity(intent) }
     }
 
+    private fun enforceDailyOpenLimitLock(
+        appName: String,
+        usedOpens: Int,
+        maxOpens: Int,
+        settings: WellnessSettings
+    ) {
+        dailyLimitLockActive = true
+        dailyLimitLockAppName = appName
+        dailyLimitUsedCount = usedOpens
+        dailyLimitMaxCount = maxOpens
+        publishSnapshot()
+
+        serviceBridge?.performHomeReturn()
+        notificationHelper.sendDailyLimitNotification(
+            appName = appName,
+            usedOpens = usedOpens,
+            maxOpens = maxOpens,
+            reminderMessage = settings.reminderMessage,
+            playSound = settings.soundOnBreak,
+            vibrate = settings.vibrateOnBreak
+        )
+        overlayController.showDailyLimitOverlay(
+            appName = appName,
+            usedOpens = usedOpens,
+            maxOpens = maxOpens,
+            reminderMessage = settings.reminderMessage,
+            showEyeCareTips = settings.showEyeCareTips
+        )
+        val intent = Intent(context, BreakLockActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
     private fun resetTrackingState() {
         trackedAppPackage = null
         trackedAppName = null
@@ -365,7 +438,11 @@ class SessionMonitorCoordinator(
             breakTotalSeconds = settings.breakDurationSnapshotSeconds.coerceAtLeast(1),
             breakReasonAppName = settings.lastBrokenAppName,
             reminderMessage = settings.reminderMessage,
-            showEyeCareTips = settings.showEyeCareTips
+            showEyeCareTips = settings.showEyeCareTips,
+            isDailyOpenLimitLocked = dailyLimitLockActive,
+            dailyLimitAppName = dailyLimitLockAppName,
+            dailyLimitUsed = dailyLimitUsedCount,
+            dailyLimitMax = dailyLimitMaxCount
         )
     }
 }

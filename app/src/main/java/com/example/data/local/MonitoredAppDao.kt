@@ -14,8 +14,17 @@ interface MonitoredAppDao {
     @Query("SELECT * FROM monitored_apps WHERE isEnabled = 1 ORDER BY appName COLLATE NOCASE ASC")
     fun observeEnabledApps(): Flow<List<MonitoredAppEntity>>
 
+    @Query("SELECT * FROM monitored_apps WHERE packageName = :packageName LIMIT 1")
+    suspend fun getAppByPackage(packageName: String): MonitoredAppEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertApp(app: MonitoredAppEntity)
+
+    @Query("UPDATE monitored_apps SET dailyOpenCount = :count, lastOpenCountDate = :date WHERE packageName = :packageName")
+    suspend fun updateOpenCount(packageName: String, count: Int, date: String)
+
+    @Query("UPDATE monitored_apps SET dailyOpenCount = 0, lastOpenCountDate = :date")
+    suspend fun resetAllOpenCounts(date: String)
 
     @Query("DELETE FROM monitored_apps WHERE packageName = :packageName")
     suspend fun deleteByPackage(packageName: String)

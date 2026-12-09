@@ -284,6 +284,7 @@ fun AppsPickerScreen(
                             val toggleDisabled = app.isMonitored && state.isSettingsLocked
                             InstalledAppRow(
                                 app = app,
+                                maxDailyOpens = state.settings.maxDailyOpens,
                                 toggleEnabled = !toggleDisabled,
                                 onToggle = { onToggleApp(app) }
                             )
@@ -298,6 +299,7 @@ fun AppsPickerScreen(
 @Composable
 private fun InstalledAppRow(
     app: InstalledAppInfo,
+    maxDailyOpens: Int,
     toggleEnabled: Boolean,
     onToggle: () -> Unit
 ) {
@@ -329,9 +331,19 @@ private fun InstalledAppRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = app.packageName,
+                    text = if (app.isMonitored && maxDailyOpens > 0) {
+                        "${app.dailyOpenCount}/$maxDailyOpens opens used today"
+                    } else {
+                        app.packageName
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SubtleDimText,
+                    color = if (app.isMonitored && maxDailyOpens > 0 && app.dailyOpenCount >= maxDailyOpens) {
+                        TerracottaAlert
+                    } else if (app.isMonitored && maxDailyOpens > 0) {
+                        SagePrimary
+                    } else {
+                        SubtleDimText
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

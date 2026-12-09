@@ -261,6 +261,8 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onUpdateSessionLimit = viewModel::updateSessionLimit,
                             onUpdateBreakDuration = viewModel::updateBreakDuration,
                             onUpdateGraceReset = viewModel::updateGraceReset,
+                            onUpdateMaxDailyOpens = viewModel::updateMaxDailyOpens,
+                            onResetDailyOpenCounts = viewModel::resetDailyOpenCounts,
                             onUpdateReminderMessage = viewModel::updateReminderMessage,
                             onResetReminderMessage = viewModel::resetReminderMessageToDefault,
                             onToggleEyeCareTips = viewModel::toggleEyeCareTips,

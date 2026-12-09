@@ -11,13 +11,24 @@ import com.example.data.local.MonitoredAppEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class WellnessRepository(
     private val context: Context,
     private val monitoredAppDao: MonitoredAppDao,
     private val breakHistoryDao: BreakHistoryDao
 ) {
+    fun todayDateString(): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
+    fun effectiveDailyOpenCount(app: MonitoredAppEntity): Int {
+        return if (app.lastOpenCountDate == todayDateString()) app.dailyOpenCount else 0
+    }
+
     fun observeAllMonitoredApps(): Flow<List<MonitoredAppEntity>> =
         monitoredAppDao.observeAllApps()
 
@@ -39,16 +50,38 @@ class WellnessRepository(
 
     suspend fun setAppMonitored(packageName: String, appName: String, enabled: Boolean) {
         if (enabled) {
+            val existing = monitoredAppDao.getAppByPackage(packageName)
+            val today = todayDateString()
+            val preservedCount = if (existing != null && existing.lastOpenCountDate == today) {
+                existing.dailyOpenCount
+            } else {
+                0
+            }
             monitoredAppDao.upsertApp(
                 MonitoredAppEntity(
                     packageName = packageName,
                     appName = appName,
-                    isEnabled = true
+                    isEnabled = true,
+                    dailyOpenCount = preservedCount,
+                    lastOpenCountDate = today
                 )
             )
         } else {
             monitoredAppDao.deleteByPackage(packageName)
         }
+    }
+
+    suspend fun incrementDailyOpenCount(packageName: String): Int {
+        val today = todayDateString()
+        val existing = monitoredAppDao.getAppByPackage(packageName) ?: return 0
+        val currentCount = if (existing.lastOpenCountDate == today) existing.dailyOpenCount else 0
+        val updatedCount = currentCount + 1
+        monitoredAppDao.updateOpenCount(packageName, updatedCount, today)
+        return updatedCount
+    }
+
+    suspend fun resetDailyOpenCounts() {
+        monitoredAppDao.resetAllOpenCounts(todayDateString())
     }
 
     suspend fun clearAllMonitoredApps() {

@@ -24,6 +24,7 @@ class BreakOverlayController(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     private var overlayView: View? = null
+    private var badgeTextView: TextView? = null
     private var timerTextView: TextView? = null
     private var subtitleTextView: TextView? = null
     private var messageTextView: TextView? = null
@@ -58,12 +59,37 @@ class BreakOverlayController(private val context: Context) {
         }
     }
 
+    fun showDailyLimitOverlay(
+        appName: String,
+        usedOpens: Int,
+        maxOpens: Int,
+        reminderMessage: String,
+        showEyeCareTips: Boolean
+    ) {
+        mainHandler.post {
+            if (!Settings.canDrawOverlays(context)) return@post
+            if (overlayView == null) {
+                createAndAttachOverlay()
+            }
+            badgeTextView?.text = "DAILY OPEN LIMIT REACHED"
+            timerTextView?.text = "$usedOpens / $maxOpens"
+            subtitleTextView?.text = "$appName locked for the rest of today"
+            val tipSuffix = if (showEyeCareTips) {
+                "\n\n20-20-20 Rule: Rest your eyes and return tomorrow or update your limit in Settings."
+            } else {
+                ""
+            }
+            messageTextView?.text = "$reminderMessage$tipSuffix"
+        }
+    }
+
     fun dismissOverlay() {
         mainHandler.post {
             overlayView?.let { view ->
                 runCatching { windowManager.removeView(view) }
             }
             overlayView = null
+            badgeTextView = null
             timerTextView = null
             subtitleTextView = null
             messageTextView = null
@@ -95,6 +121,7 @@ class BreakOverlayController(private val context: Context) {
                 setStroke(dp(1), Color.parseColor("#52796F"))
             }
         }
+        badgeTextView = badge
 
         val subtitle = TextView(context).apply {
             setTextColor(Color.parseColor("#8E9B92"))
@@ -188,6 +215,7 @@ class BreakOverlayController(private val context: Context) {
         reminderMessage: String,
         showEyeCareTips: Boolean
     ) {
+        badgeTextView?.text = "STRICT BREAK COOLDOWN"
         val mins = remainingSeconds / 60
         val secs = remainingSeconds % 60
         timerTextView?.text = String.format("%02d:%02d", mins, secs)

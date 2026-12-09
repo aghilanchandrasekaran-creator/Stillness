@@ -153,6 +153,51 @@ class NotificationHelper(private val context: Context) {
         NotificationManagerCompat.from(context).cancel(BREAK_NOTIFICATION_ID)
     }
 
+    fun sendDailyLimitNotification(
+        appName: String,
+        usedOpens: Int,
+        maxOpens: Int,
+        reminderMessage: String,
+        playSound: Boolean,
+        vibrate: Boolean
+    ) {
+        if (vibrate) {
+            triggerGentleVibration()
+        }
+        if (!canNotify()) return
+
+        val breakIntent = PendingIntent.getActivity(
+            context,
+            2,
+            Intent(context, BreakLockActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val title = "$appName daily limit reached ($usedOpens/$maxOpens opens)"
+        val body = "You've reached today's open limit for $appName. $reminderMessage"
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_BREAK_ID)
+            .setSmallIcon(R.drawable.ic_stat_stillness)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(breakIntent)
+
+        if (!playSound) {
+            builder.setSilent(true)
+        }
+
+        try {
+            NotificationManagerCompat.from(context).notify(BREAK_NOTIFICATION_ID, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
     private fun triggerGentleVibration() {
         val pattern = longArrayOf(0L, 180L, 100L, 260L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

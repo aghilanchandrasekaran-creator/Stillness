@@ -12,5 +12,9 @@ data class LiveMonitorState(
     val breakTotalSeconds: Int = 5 * 60,
     val breakReasonAppName: String = "",
     val reminderMessage: String = "",
-    val showEyeCareTips: Boolean = true
+    val showEyeCareTips: Boolean = true,
+    val isDailyOpenLimitLocked: Boolean = false,
+    val dailyLimitAppName: String = "",
+    val dailyLimitUsed: Int = 0,
+    val dailyLimitMax: Int = 0
 )

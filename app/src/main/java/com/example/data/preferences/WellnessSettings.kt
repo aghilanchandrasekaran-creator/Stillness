@@ -4,6 +4,7 @@ data class WellnessSettings(
     val sessionLimitMinutes: Int = 15,
     val breakDurationMinutes: Int = 5,
     val graceResetSeconds: Int = 30,
+    val maxDailyOpens: Int = 0, // 0 = Unlimited
     val reminderMessage: String = DEFAULT_REMINDER_MESSAGE,
     val showEyeCareTips: Boolean = true,
     val vibrateOnBreak: Boolean = true,

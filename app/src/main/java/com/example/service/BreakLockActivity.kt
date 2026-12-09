@@ -93,30 +93,34 @@ class BreakLockActivity : ComponentActivity() {
             StillnessTheme {
                 val liveState by app.coordinator.liveState.collectAsStateWithLifecycle()
 
-                LaunchedEffect(liveState.isOnBreak) {
-                    if (!liveState.isOnBreak) {
+                LaunchedEffect(liveState.isOnBreak, liveState.isDailyOpenLimitLocked) {
+                    if (!liveState.isOnBreak && !liveState.isDailyOpenLimitLocked) {
                         finish()
                     }
                 }
 
-                // Prevent backing out of the strict cooldown lock
+                // Prevent backing out of the strict cooldown or daily limit lock
                 BackHandler(enabled = true) {
-                    goHome()
+                    goHome(app)
                 }
 
                 BreakLockScreen(
-                    appName = liveState.breakReasonAppName,
+                    appName = if (liveState.isOnBreak) liveState.breakReasonAppName else liveState.dailyLimitAppName,
                     remainingSeconds = liveState.breakRemainingSeconds,
                     totalSeconds = liveState.breakTotalSeconds,
+                    isDailyLimitLock = !liveState.isOnBreak && liveState.isDailyOpenLimitLocked,
+                    dailyUsed = liveState.dailyLimitUsed,
+                    dailyMax = liveState.dailyLimitMax,
                     reminderMessage = liveState.reminderMessage,
                     showEyeCareTips = liveState.showEyeCareTips,
-                    onGoHome = { goHome() }
+                    onGoHome = { goHome(app) }
                 )
             }
         }
     }
 
-    private fun goHome() {
+    private fun goHome(app: StillnessApplication) {
+        app.coordinator.clearDailyLimitPresentation()
         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -131,11 +135,16 @@ private fun BreakLockScreen(
     appName: String,
     remainingSeconds: Int,
     totalSeconds: Int,
+    isDailyLimitLock: Boolean,
+    dailyUsed: Int,
+    dailyMax: Int,
     reminderMessage: String,
     showEyeCareTips: Boolean,
     onGoHome: () -> Unit
 ) {
-    val progress = if (totalSeconds > 0) {
+    val progress = if (isDailyLimitLock) {
+        1f
+    } else if (totalSeconds > 0) {
         (remainingSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
@@ -191,7 +200,7 @@ private fun BreakLockScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "STRICT COOLDOWN ACTIVE",
+                            text = if (isDailyLimitLock) "DAILY OPEN LIMIT REACHED" else "STRICT COOLDOWN ACTIVE",
                             style = MaterialTheme.typography.labelMedium,
                             color = SageMist
                         )
@@ -228,10 +237,10 @@ private fun BreakLockScreen(
                                 )
                         )
                         Text(
-                            text = if (appName.isNotBlank()) {
-                                "$appName paused for eye rest"
-                            } else {
-                                "Take a mindful pause"
+                            text = when {
+                                isDailyLimitLock && appName.isNotBlank() -> "$appName daily opens reached"
+                                appName.isNotBlank() -> "$appName paused for eye rest"
+                                else -> "Take a mindful pause"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = WarmOffWhite,
@@ -268,14 +277,14 @@ private fun BreakLockScreen(
                     )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = formattedTimer,
+                            text = if (isDailyLimitLock) "$dailyUsed/$dailyMax" else formattedTimer,
                             style = MaterialTheme.typography.displayLarge,
                             color = WarmOffWhite,
                             modifier = Modifier.testTag("break_lock_countdown")
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "REST YOUR EYES",
+                            text = if (isDailyLimitLock) "OPENS USED TODAY" else "REST YOUR EYES",
                             style = MaterialTheme.typography.labelMedium,
                             color = SagePrimary
                         )
@@ -352,7 +361,11 @@ private fun BreakLockScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Cooldown cannot be skipped. Monitored apps remain locked.",
+                    text = if (isDailyLimitLock) {
+                        "This app is locked for today after $dailyMax completed sessions."
+                    } else {
+                        "Cooldown cannot be skipped. Monitored apps remain locked."
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = SubtleDimText,
                     textAlign = TextAlign.Center

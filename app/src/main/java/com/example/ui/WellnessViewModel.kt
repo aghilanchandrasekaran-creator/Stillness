@@ -40,10 +40,25 @@ data class WellnessUiState(
 
     val filteredInstalledApps: List<InstalledAppInfo>
         get() {
-            val enabledSet = monitoredApps.filter { it.isEnabled }.map { it.packageName }.toSet()
+            val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(java.util.Date())
+            val enabledMap = monitoredApps
+                .filter { it.isEnabled }
+                .associateBy { it.packageName }
             val query = searchQuery.trim().lowercase()
             return installedApps
-                .map { it.copy(isMonitored = enabledSet.contains(it.packageName)) }
+                .map { app ->
+                    val entity = enabledMap[app.packageName]
+                    val opensToday = if (entity != null && entity.lastOpenCountDate == today) {
+                        entity.dailyOpenCount
+                    } else {
+                        0
+                    }
+                    app.copy(
+                        isMonitored = entity != null,
+                        dailyOpenCount = opensToday
+                    )
+                }
                 .filter { app ->
                     val matchesFilter = !showOnlySelected || app.isMonitored
                     val matchesQuery = query.isEmpty() ||
@@ -165,6 +180,20 @@ class WellnessViewModel(
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
             settingsRepository.setGraceResetSeconds(seconds)
+        }
+    }
+
+    fun updateMaxDailyOpens(maxOpens: Int) {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setMaxDailyOpens(maxOpens)
+        }
+    }
+
+    fun resetDailyOpenCounts() {
+        if (uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            wellnessRepository.resetDailyOpenCounts()
         }
     }
 

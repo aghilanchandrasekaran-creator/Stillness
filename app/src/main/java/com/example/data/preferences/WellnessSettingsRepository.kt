@@ -25,6 +25,7 @@ class WellnessSettingsRepository(private val context: Context) {
         val SESSION_LIMIT_MINUTES = intPreferencesKey("session_limit_minutes")
         val BREAK_DURATION_MINUTES = intPreferencesKey("break_duration_minutes")
         val GRACE_RESET_SECONDS = intPreferencesKey("grace_reset_seconds")
+        val MAX_DAILY_OPENS = intPreferencesKey("max_daily_opens")
         val REMINDER_MESSAGE = stringPreferencesKey("reminder_message")
         val SHOW_EYE_CARE_TIPS = booleanPreferencesKey("show_eye_care_tips")
         val VIBRATE_ON_BREAK = booleanPreferencesKey("vibrate_on_break")
@@ -50,6 +51,7 @@ class WellnessSettingsRepository(private val context: Context) {
                 sessionLimitMinutes = (prefs[Keys.SESSION_LIMIT_MINUTES] ?: 15).coerceIn(1, 120),
                 breakDurationMinutes = (prefs[Keys.BREAK_DURATION_MINUTES] ?: 5).coerceIn(1, 60),
                 graceResetSeconds = (prefs[Keys.GRACE_RESET_SECONDS] ?: 30).coerceIn(5, 300),
+                maxDailyOpens = (prefs[Keys.MAX_DAILY_OPENS] ?: 0).coerceIn(0, 50),
                 reminderMessage = prefs[Keys.REMINDER_MESSAGE]
                     ?.takeIf { it.isNotBlank() }
                     ?: WellnessSettings.DEFAULT_REMINDER_MESSAGE,
@@ -80,6 +82,12 @@ class WellnessSettingsRepository(private val context: Context) {
     suspend fun setGraceResetSeconds(seconds: Int) {
         context.wellnessDataStore.edit {
             it[Keys.GRACE_RESET_SECONDS] = seconds.coerceIn(5, 300)
+        }
+    }
+
+    suspend fun setMaxDailyOpens(maxOpens: Int) {
+        context.wellnessDataStore.edit {
+            it[Keys.MAX_DAILY_OPENS] = maxOpens.coerceIn(0, 50)
         }
     }
 

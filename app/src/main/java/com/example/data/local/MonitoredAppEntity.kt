@@ -8,5 +8,7 @@ data class MonitoredAppEntity(
     @PrimaryKey val packageName: String,
     val appName: String,
     val isEnabled: Boolean = true,
-    val addedAtTimestamp: Long = System.currentTimeMillis()
+    val addedAtTimestamp: Long = System.currentTimeMillis(),
+    val dailyOpenCount: Int = 0,
+    val lastOpenCountDate: String = ""
 )

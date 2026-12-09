@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,6 +80,8 @@ fun SettingsScreen(
     onUpdateSessionLimit: (Int) -> Unit,
     onUpdateBreakDuration: (Int) -> Unit,
     onUpdateGraceReset: (Int) -> Unit,
+    onUpdateMaxDailyOpens: (Int) -> Unit,
+    onResetDailyOpenCounts: () -> Unit,
     onUpdateReminderMessage: (String) -> Unit,
     onResetReminderMessage: () -> Unit,
     onToggleEyeCareTips: (Boolean) -> Unit,
@@ -194,6 +199,9 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -213,6 +221,8 @@ fun SettingsScreen(
                                 text = "${settings.sessionLimitMinutes} min",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = SagePrimary,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.testTag("session_limit_value")
                             )
                         }
@@ -271,12 +281,17 @@ fun SettingsScreen(
                             Text(
                                 text = "Break Cooldown Duration",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = WarmOffWhite
+                                color = WarmOffWhite,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
                             )
                             Text(
                                 text = "${settings.breakDurationMinutes} min",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = SagePrimary,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.testTag("break_duration_value")
                             )
                         }
@@ -335,12 +350,17 @@ fun SettingsScreen(
                             Text(
                                 text = "Away Reset Grace Window",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = WarmOffWhite
+                                color = WarmOffWhite,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
                             )
                             Text(
                                 text = "${settings.graceResetSeconds}s",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = SagePrimary
+                                color = SagePrimary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
@@ -361,6 +381,160 @@ fun SettingsScreen(
                                     enabled = !locked,
                                     onClick = { onUpdateGraceReset(preset) },
                                     testTag = "grace_preset_$preset"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3b. Daily App Open Limit
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+                    border = BorderStroke(1.dp, ObsidianBorder)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Repeat,
+                                    contentDescription = null,
+                                    tint = SagePrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Daily App Open Limit",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = WarmOffWhite
+                                )
+                            }
+                            Text(
+                                text = if (settings.maxDailyOpens == 0) {
+                                    "Unlimited"
+                                } else {
+                                    "${settings.maxDailyOpens}x / day"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = SagePrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("max_daily_opens_value")
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Opening a watched app starts the session timer; reopening within that period doesn't count. Once the timer ends, it counts as 1 open.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedSlateSage
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PresetChip(
+                                label = "Unlimited",
+                                selected = settings.maxDailyOpens == 0,
+                                enabled = !locked,
+                                onClick = { onUpdateMaxDailyOpens(0) },
+                                testTag = "opens_preset_0"
+                            )
+                            listOf(1, 2, 3, 5, 8, 10).forEach { preset ->
+                                PresetChip(
+                                    label = "${preset}x",
+                                    selected = settings.maxDailyOpens == preset,
+                                    enabled = !locked,
+                                    onClick = { onUpdateMaxDailyOpens(preset) },
+                                    testTag = "opens_preset_$preset"
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdateMaxDailyOpens((settings.maxDailyOpens - 1).coerceAtLeast(0))
+                                },
+                                enabled = !locked && settings.maxDailyOpens > 0,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("opens_decrement_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Remove,
+                                    contentDescription = "Decrease open limit",
+                                    tint = SagePrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Slider(
+                                value = settings.maxDailyOpens.toFloat(),
+                                onValueChange = { onUpdateMaxDailyOpens(it.roundToInt()) },
+                                valueRange = 0f..20f,
+                                enabled = !locked,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = SagePrimary,
+                                    activeTrackColor = SagePrimary,
+                                    inactiveTrackColor = ObsidianBorder
+                                )
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdateMaxDailyOpens((settings.maxDailyOpens + 1).coerceAtMost(50))
+                                },
+                                enabled = !locked && settings.maxDailyOpens < 50,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("opens_increment_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Increase open limit",
+                                    tint = SagePrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        if (state.monitoredApps.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onResetDailyOpenCounts,
+                                enabled = !locked,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("reset_open_counts_button")
+                            ) {
+                                Text(
+                                    text = "Reset Today's Open Counts",
+                                    color = MutedSlateSage,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -421,9 +595,15 @@ fun SettingsScreen(
                                 onClick = onResetReminderMessage,
                                 enabled = !locked,
                                 border = BorderStroke(1.dp, ObsidianBorder),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Reset Default", color = MutedSlateSage)
+                                Text(
+                                    text = "Reset Default",
+                                    color = MutedSlateSage,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                             Button(
                                 onClick = { onUpdateReminderMessage(draftReminder) },
@@ -432,11 +612,16 @@ fun SettingsScreen(
                                     containerColor = SagePrimary,
                                     contentColor = OledBlack
                                 ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("save_reminder_button")
                             ) {
-                                Text("Save Message")
+                                Text(
+                                    text = "Save Message",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 
