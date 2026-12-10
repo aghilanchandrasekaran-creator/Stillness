@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,14 +19,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -54,19 +56,16 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.service.BreakLockActivity
+import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.AppsPickerScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.MutedSlateSage
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OledBlack
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SagePrimary
+import com.example.ui.theme.StillnessThemeTokens
 
 object StillnessRoutes {
     const val ROUTE_DASHBOARD = "dashboard"
     const val ROUTE_APPS = "apps"
+    const val ROUTE_ANALYTICS = "analytics"
     const val ROUTE_SETTINGS = "settings"
 }
 
@@ -94,20 +93,29 @@ private val NAV_ITEMS = listOf(
         testTag = "nav_apps"
     ),
     NavDestinationItem(
+        route = StillnessRoutes.ROUTE_ANALYTICS,
+        labelRes = R.string.nav_analytics,
+        selectedIcon = Icons.Filled.BarChart,
+        unselectedIcon = Icons.Outlined.BarChart,
+        testTag = "nav_analytics"
+    ),
+    NavDestinationItem(
         route = StillnessRoutes.ROUTE_SETTINGS,
         labelRes = R.string.nav_settings,
-        selectedIcon = Icons.Filled.Tune,
-        unselectedIcon = Icons.Outlined.Tune,
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
         testTag = "nav_settings"
     )
 )
 
 @Composable
 fun StillnessApp(viewModel: WellnessViewModel) {
+    val tokens = StillnessThemeTokens.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val analyticsSummary by viewModel.analyticsSummary.collectAsStateWithLifecycle()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -119,6 +127,7 @@ fun StillnessApp(viewModel: WellnessViewModel) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
                 viewModel.refreshInstalledApps()
+                viewModel.refreshAnalytics()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -141,19 +150,19 @@ fun StillnessApp(viewModel: WellnessViewModel) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(OledBlack)
+            .background(tokens.background)
     ) {
         val useNavigationRail = maxWidth >= 600.dp
 
         Scaffold(
-            containerColor = OledBlack,
+            containerColor = tokens.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (!useNavigationRail) {
-                    androidx.compose.foundation.layout.Column {
-                        HorizontalDivider(color = ObsidianBorder, thickness = 1.dp)
+                    Column {
+                        HorizontalDivider(color = tokens.border, thickness = 1.dp)
                         NavigationBar(
-                            containerColor = ObsidianSurface,
+                            containerColor = tokens.surface,
                             windowInsets = WindowInsets.navigationBars
                         ) {
                             NAV_ITEMS.forEach { item ->
@@ -167,13 +176,19 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                                             contentDescription = stringResource(item.labelRes)
                                         )
                                     },
-                                    label = { Text(stringResource(item.labelRes)) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(item.labelRes),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = SagePrimary,
-                                        selectedTextColor = SagePrimary,
-                                        indicatorColor = SageContainer,
-                                        unselectedIconColor = MutedSlateSage,
-                                        unselectedTextColor = MutedSlateSage
+                                        selectedIconColor = tokens.primary,
+                                        selectedTextColor = tokens.primary,
+                                        indicatorColor = tokens.primaryContainer,
+                                        unselectedIconColor = tokens.textSecondary,
+                                        unselectedTextColor = tokens.textSecondary
                                     ),
                                     modifier = Modifier.testTag(item.testTag)
                                 )
@@ -190,7 +205,7 @@ fun StillnessApp(viewModel: WellnessViewModel) {
             ) {
                 if (useNavigationRail) {
                     NavigationRail(
-                        containerColor = ObsidianSurface
+                        containerColor = tokens.surface
                     ) {
                         NAV_ITEMS.forEach { item ->
                             val selected = currentRoute == item.route
@@ -203,13 +218,19 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                                         contentDescription = stringResource(item.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(item.labelRes)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(item.labelRes),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = SagePrimary,
-                                    selectedTextColor = SagePrimary,
-                                    indicatorColor = SageContainer,
-                                    unselectedIconColor = MutedSlateSage,
-                                    unselectedTextColor = MutedSlateSage
+                                    selectedIconColor = tokens.primary,
+                                    selectedTextColor = tokens.primary,
+                                    indicatorColor = tokens.primaryContainer,
+                                    unselectedIconColor = tokens.textSecondary,
+                                    unselectedTextColor = tokens.textSecondary
                                 ),
                                 modifier = Modifier.testTag(item.testTag)
                             )
@@ -255,9 +276,20 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                         )
                     }
 
+                    composable(StillnessRoutes.ROUTE_ANALYTICS) {
+                        AnalyticsScreen(
+                            summary = analyticsSummary,
+                            sessionLimitMinutes = uiState.settings.sessionLimitMinutes,
+                            onOpenUsageSettings = { openUsageAccessSettings(context) },
+                            onNavigateToApps = { navigateToTab(StillnessRoutes.ROUTE_APPS) }
+                        )
+                    }
+
                     composable(StillnessRoutes.ROUTE_SETTINGS) {
                         SettingsScreen(
                             state = uiState,
+                            onUpdateThemeMode = viewModel::updateThemeMode,
+                            onUpdateAccentPalette = viewModel::updateAccentPalette,
                             onUpdateSessionLimit = viewModel::updateSessionLimit,
                             onUpdateBreakDuration = viewModel::updateBreakDuration,
                             onUpdateGraceReset = viewModel::updateGraceReset,

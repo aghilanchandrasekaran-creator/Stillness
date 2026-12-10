@@ -1,5 +1,29 @@
 package com.example.data.preferences
 
+enum class AppThemeMode(val label: String) {
+    DARK("Dark"),
+    LIGHT("Light"),
+    SYSTEM("Auto");
+
+    companion object {
+        fun fromStored(value: String?): AppThemeMode =
+            entries.firstOrNull { it.name == value } ?: DARK
+    }
+}
+
+enum class AppAccentPalette(val label: String) {
+    SAGE("Sage"),
+    MIST("Mist"),
+    SAND("Sand"),
+    DUSK("Dusk"),
+    STONE("Stone");
+
+    companion object {
+        fun fromStored(value: String?): AppAccentPalette =
+            entries.firstOrNull { it.name == value } ?: SAGE
+    }
+}
+
 data class WellnessSettings(
     val sessionLimitMinutes: Int = 15,
     val breakDurationMinutes: Int = 5,
@@ -14,7 +38,9 @@ data class WellnessSettings(
     val isMonitoringEnabled: Boolean = true,
     val breakEndTimestampMillis: Long = 0L,
     val breakDurationSnapshotSeconds: Int = 300,
-    val lastBrokenAppName: String = ""
+    val lastBrokenAppName: String = "",
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val accentPalette: AppAccentPalette = AppAccentPalette.SAGE
 ) {
     companion object {
         const val DEFAULT_REMINDER_MESSAGE =

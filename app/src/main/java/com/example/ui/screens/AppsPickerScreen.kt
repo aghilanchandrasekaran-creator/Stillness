@@ -53,18 +53,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.example.R
 import com.example.data.repository.InstalledAppInfo
 import com.example.ui.WellnessUiState
-import com.example.ui.theme.MutedSlateSage
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OledBlack
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageMist
-import com.example.ui.theme.SagePrimary
-import com.example.ui.theme.SubtleDimText
-import com.example.ui.theme.TerracottaAlert
-import com.example.ui.theme.TerracottaContainer
-import com.example.ui.theme.WarmOffWhite
+import com.example.ui.theme.StillnessThemeTokens
 
 @Composable
 fun AppsPickerScreen(
@@ -74,13 +63,14 @@ fun AppsPickerScreen(
     onToggleApp: (InstalledAppInfo) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tokens = StillnessThemeTokens.colors
     val filteredApps = state.filteredInstalledApps
     val selectedCount = state.monitoredApps.size
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(OledBlack),
+            .background(tokens.background),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -94,13 +84,13 @@ fun AppsPickerScreen(
             Text(
                 text = "Monitored Apps",
                 style = MaterialTheme.typography.headlineMedium,
-                color = WarmOffWhite
+                color = tokens.textPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Only apps you select here are tracked for the ${state.settings.sessionLimitMinutes}-minute continuous limit.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MutedSlateSage
+                color = tokens.textSecondary
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -108,8 +98,8 @@ fun AppsPickerScreen(
             if (state.isSettingsLocked) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = TerracottaContainer,
-                    border = BorderStroke(1.dp, TerracottaAlert.copy(alpha = 0.5f)),
+                    color = tokens.alertContainer,
+                    border = BorderStroke(1.dp, tokens.alert.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
@@ -122,13 +112,13 @@ fun AppsPickerScreen(
                         Icon(
                             imageVector = Icons.Filled.Lock,
                             contentDescription = null,
-                            tint = TerracottaAlert,
+                            tint = tokens.alert,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "Break cooldown active: already guarded apps cannot be unguarded until the timer ends.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TerracottaAlert
+                            color = tokens.alert
                         )
                     }
                 }
@@ -143,14 +133,14 @@ fun AppsPickerScreen(
                 placeholder = {
                     Text(
                         text = "Search video or social apps...",
-                        color = SubtleDimText
+                        color = tokens.textDim
                     )
                 },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Search,
                         contentDescription = null,
-                        tint = MutedSlateSage
+                        tint = tokens.textSecondary
                     )
                 },
                 trailingIcon = {
@@ -159,7 +149,7 @@ fun AppsPickerScreen(
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = stringResource(R.string.cd_clear_search),
-                                tint = MutedSlateSage
+                                tint = tokens.textSecondary
                             )
                         }
                     }
@@ -167,13 +157,13 @@ fun AppsPickerScreen(
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = ObsidianSurface,
-                    unfocusedContainerColor = ObsidianSurface,
-                    focusedBorderColor = SagePrimary,
-                    unfocusedBorderColor = ObsidianBorder,
-                    focusedTextColor = WarmOffWhite,
-                    unfocusedTextColor = WarmOffWhite,
-                    cursorColor = SagePrimary
+                    focusedContainerColor = tokens.surface,
+                    unfocusedContainerColor = tokens.surface,
+                    focusedBorderColor = tokens.primary,
+                    unfocusedBorderColor = tokens.border,
+                    focusedTextColor = tokens.textPrimary,
+                    unfocusedTextColor = tokens.textPrimary,
+                    cursorColor = tokens.primary
                 )
             )
 
@@ -188,16 +178,16 @@ fun AppsPickerScreen(
                     onClick = { onFilterSelectedChange(false) },
                     label = { Text("All (${state.installedApps.size})") },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SageContainer,
-                        selectedLabelColor = SagePrimary,
-                        containerColor = ObsidianSurface,
-                        labelColor = MutedSlateSage
+                        selectedContainerColor = tokens.primaryContainer,
+                        selectedLabelColor = tokens.primary,
+                        containerColor = tokens.surface,
+                        labelColor = tokens.textSecondary
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = !state.showOnlySelected,
-                        borderColor = ObsidianBorder,
-                        selectedBorderColor = SagePrimary
+                        borderColor = tokens.border,
+                        selectedBorderColor = tokens.primary
                     ),
                     modifier = Modifier.testTag("filter_all_apps")
                 )
@@ -206,16 +196,16 @@ fun AppsPickerScreen(
                     onClick = { onFilterSelectedChange(true) },
                     label = { Text("Guarded ($selectedCount)") },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SageContainer,
-                        selectedLabelColor = SagePrimary,
-                        containerColor = ObsidianSurface,
-                        labelColor = MutedSlateSage
+                        selectedContainerColor = tokens.primaryContainer,
+                        selectedLabelColor = tokens.primary,
+                        containerColor = tokens.surface,
+                        labelColor = tokens.textSecondary
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = state.showOnlySelected,
-                        borderColor = ObsidianBorder,
-                        selectedBorderColor = SagePrimary
+                        borderColor = tokens.border,
+                        selectedBorderColor = tokens.primary
                     ),
                     modifier = Modifier.testTag("filter_guarded_apps")
                 )
@@ -229,14 +219,14 @@ fun AppsPickerScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = SagePrimary)
+                        CircularProgressIndicator(color = tokens.primary)
                     }
                 }
                 filteredApps.isEmpty() -> {
                     Card(
                         shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                        border = BorderStroke(1.dp, ObsidianBorder),
+                        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                        border = BorderStroke(1.dp, tokens.border),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 12.dp)
@@ -251,7 +241,7 @@ fun AppsPickerScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Apps,
                                 contentDescription = null,
-                                tint = MutedSlateSage,
+                                tint = tokens.textSecondary,
                                 modifier = Modifier.size(32.dp)
                             )
                             Text(
@@ -261,7 +251,7 @@ fun AppsPickerScreen(
                                     "No matching apps found"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = WarmOffWhite
+                                color = tokens.textPrimary
                             )
                             Text(
                                 text = if (state.showOnlySelected) {
@@ -270,7 +260,7 @@ fun AppsPickerScreen(
                                     "Try another search term."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MutedSlateSage
+                                color = tokens.textSecondary
                             )
                         }
                     }
@@ -303,14 +293,15 @@ private fun InstalledAppRow(
     toggleEnabled: Boolean,
     onToggle: () -> Unit
 ) {
+    val tokens = StillnessThemeTokens.colors
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
-            containerColor = if (app.isMonitored) ObsidianElevated else ObsidianSurface
+            containerColor = if (app.isMonitored) tokens.surfaceElevated else tokens.surface
         ),
         border = BorderStroke(
             width = 1.dp,
-            color = if (app.isMonitored) SagePrimary.copy(alpha = 0.45f) else ObsidianBorder
+            color = if (app.isMonitored) tokens.primary.copy(alpha = 0.45f) else tokens.border
         )
     ) {
         Row(
@@ -326,7 +317,7 @@ private fun InstalledAppRow(
                 Text(
                     text = app.appName,
                     style = MaterialTheme.typography.titleMedium,
-                    color = WarmOffWhite,
+                    color = tokens.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -338,11 +329,11 @@ private fun InstalledAppRow(
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (app.isMonitored && maxDailyOpens > 0 && app.dailyOpenCount >= maxDailyOpens) {
-                        TerracottaAlert
+                        tokens.alert
                     } else if (app.isMonitored && maxDailyOpens > 0) {
-                        SagePrimary
+                        tokens.primary
                     } else {
-                        SubtleDimText
+                        tokens.textDim
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -357,11 +348,11 @@ private fun InstalledAppRow(
                     .minimumInteractiveComponentSize()
                     .testTag("app_toggle_${app.packageName}"),
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = OledBlack,
-                    checkedTrackColor = SagePrimary,
-                    uncheckedThumbColor = MutedSlateSage,
-                    uncheckedTrackColor = ObsidianElevated,
-                    uncheckedBorderColor = ObsidianBorder
+                    checkedThumbColor = tokens.onPrimary,
+                    checkedTrackColor = tokens.primary,
+                    uncheckedThumbColor = tokens.textSecondary,
+                    uncheckedTrackColor = tokens.surfaceElevated,
+                    uncheckedBorderColor = tokens.border
                 )
             )
         }
@@ -370,6 +361,7 @@ private fun InstalledAppRow(
 
 @Composable
 private fun AppIconThumbnail(drawable: Drawable?, appName: String) {
+    val tokens = StillnessThemeTokens.colors
     val bitmap = remember(drawable) {
         runCatching { drawable?.toBitmap(width = 96, height = 96)?.asImageBitmap() }.getOrNull()
     }
@@ -386,13 +378,13 @@ private fun AppIconThumbnail(drawable: Drawable?, appName: String) {
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(SageContainer),
+                .background(tokens.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = appName.take(1).uppercase(),
                 style = MaterialTheme.typography.titleMedium,
-                color = SagePrimary
+                color = tokens.primary
             )
         }
     }

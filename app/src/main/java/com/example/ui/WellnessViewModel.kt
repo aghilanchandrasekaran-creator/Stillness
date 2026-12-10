@@ -12,14 +12,19 @@ import com.example.data.preferences.WellnessSettings
 import com.example.data.preferences.WellnessSettingsRepository
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.WellnessRepository
+import com.example.domain.AnalyticsSummary
 import com.example.domain.LiveMonitorState
 import com.example.domain.PermissionChecker
 import com.example.domain.PermissionStatus
 import com.example.domain.SessionMonitorCoordinator
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -69,6 +74,7 @@ data class WellnessUiState(
         }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class WellnessViewModel(
     application: Application,
     private val settingsRepository: WellnessSettingsRepository,
@@ -81,6 +87,7 @@ class WellnessViewModel(
     private val searchQueryFlow = MutableStateFlow("")
     private val showOnlySelectedFlow = MutableStateFlow(false)
     private val permissionStatusFlow = MutableStateFlow(PermissionChecker.checkAll(application))
+    private val analyticsRefreshFlow = MutableStateFlow(0L)
 
     val uiState: StateFlow<WellnessUiState> = combine(
         settingsRepository.settingsFlow,
@@ -113,12 +120,61 @@ class WellnessViewModel(
         initialValue = WellnessUiState(permissionStatus = PermissionChecker.checkAll(application))
     )
 
+    val analyticsSummary: StateFlow<AnalyticsSummary> = combine(
+        wellnessRepository.observeEnabledApps(),
+        wellnessRepository.observeSessionsLast7Days(),
+        wellnessRepository.observeBreaksLast7Days(),
+        coordinator.liveState.distinctUntilChangedBy {
+            Triple(it.activePackageName, it.elapsedSeconds / 10, it.isOnBreak)
+        },
+        permissionStatusFlow,
+        analyticsRefreshFlow
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        AnalyticsInputs(
+            monitoredApps = values[0] as List<MonitoredAppEntity>,
+            sessionsLast7Days = values[1] as List<com.example.data.local.UsageSessionEntity>,
+            breaksLast7Days = values[2] as List<BreakHistoryEntity>,
+            liveState = values[3] as LiveMonitorState,
+            usageStatsGranted = (values[4] as PermissionStatus).usageStatsEnabled
+        )
+    }.mapLatest { inputs ->
+        wellnessRepository.buildAnalyticsSummary(
+            monitoredApps = inputs.monitoredApps,
+            sessionsLast7Days = inputs.sessionsLast7Days,
+            breaksLast7Days = inputs.breaksLast7Days,
+            liveState = inputs.liveState,
+            usageStatsGranted = inputs.usageStatsGranted
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = AnalyticsSummary(usageStatsGranted = PermissionChecker.checkAll(application).usageStatsEnabled)
+    )
+
+    private data class AnalyticsInputs(
+        val monitoredApps: List<MonitoredAppEntity>,
+        val sessionsLast7Days: List<com.example.data.local.UsageSessionEntity>,
+        val breaksLast7Days: List<BreakHistoryEntity>,
+        val liveState: LiveMonitorState,
+        val usageStatsGranted: Boolean
+    )
+
     init {
         refreshInstalledApps()
+        viewModelScope.launch {
+            val savedPalette = settingsRepository.settingsFlow.first().accentPalette
+            com.example.domain.LauncherIconManager.scheduleIfOutOfSync(getApplication(), savedPalette)
+        }
     }
 
     fun refreshPermissions() {
         permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
+        analyticsRefreshFlow.value += 1L
+    }
+
+    fun refreshAnalytics() {
+        analyticsRefreshFlow.value += 1L
     }
 
     fun refreshInstalledApps() {
@@ -159,6 +215,19 @@ class WellnessViewModel(
         if (!enabled && uiState.value.isSettingsLocked) return
         viewModelScope.launch {
             settingsRepository.setMonitoringEnabled(enabled)
+        }
+    }
+
+    fun updateThemeMode(mode: com.example.data.preferences.AppThemeMode) {
+        viewModelScope.launch {
+            settingsRepository.setThemeMode(mode)
+        }
+    }
+
+    fun updateAccentPalette(palette: com.example.data.preferences.AppAccentPalette) {
+        viewModelScope.launch {
+            settingsRepository.setAccentPalette(palette)
+            com.example.domain.LauncherIconManager.scheduleAccentIcon(palette)
         }
     }
 

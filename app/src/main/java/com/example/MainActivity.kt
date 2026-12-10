@@ -6,10 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.StillnessApp
 import com.example.ui.WellnessViewModel
 import com.example.ui.theme.StillnessTheme
+import com.example.ui.theme.isThemeDark
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,10 +25,31 @@ class MainActivity : ComponentActivity() {
         val app = application as StillnessApplication
 
         setContent {
-            StillnessTheme {
-                val wellnessViewModel: WellnessViewModel = viewModel(
-                    factory = WellnessViewModel.Factory(app)
+            val wellnessViewModel: WellnessViewModel = viewModel(
+                factory = WellnessViewModel.Factory(app)
+            )
+            val uiState by wellnessViewModel.uiState.collectAsStateWithLifecycle()
+            val dark = isThemeDark(uiState.settings.themeMode)
+
+            LaunchedEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (dark) {
+                        SystemBarStyle.dark(Color.BLACK)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (dark) {
+                        SystemBarStyle.dark(Color.BLACK)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
                 )
+            }
+
+            StillnessTheme(
+                themeMode = uiState.settings.themeMode,
+                accentPalette = uiState.settings.accentPalette
+            ) {
                 StillnessApp(viewModel = wellnessViewModel)
             }
         }

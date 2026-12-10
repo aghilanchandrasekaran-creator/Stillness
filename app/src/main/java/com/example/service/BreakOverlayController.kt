@@ -2,6 +2,7 @@ package com.example.service
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -17,6 +18,10 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.compose.ui.graphics.toArgb
+import com.example.data.preferences.AppAccentPalette
+import com.example.data.preferences.AppThemeMode
+import com.example.ui.theme.buildStillnessPalette
 
 class BreakOverlayController(private val context: Context) {
 
@@ -28,18 +33,26 @@ class BreakOverlayController(private val context: Context) {
     private var timerTextView: TextView? = null
     private var subtitleTextView: TextView? = null
     private var messageTextView: TextView? = null
+    private var homeButtonView: Button? = null
+    private var noteTextView: TextView? = null
+
+    private var appliedStyleKey: Pair<Boolean, AppAccentPalette>? = null
 
     fun showBreakOverlay(
         appName: String,
         remainingSeconds: Int,
         totalSeconds: Int,
         reminderMessage: String,
-        showEyeCareTips: Boolean
+        showEyeCareTips: Boolean,
+        themeMode: AppThemeMode = AppThemeMode.DARK,
+        accentPalette: AppAccentPalette = AppAccentPalette.SAGE
     ) {
         mainHandler.post {
             if (!Settings.canDrawOverlays(context)) return@post
             if (overlayView == null) {
-                createAndAttachOverlay()
+                createAndAttachOverlay(themeMode, accentPalette)
+            } else {
+                applyStyle(themeMode, accentPalette)
             }
             bindContent(appName, remainingSeconds, reminderMessage, showEyeCareTips)
         }
@@ -50,10 +63,13 @@ class BreakOverlayController(private val context: Context) {
         totalSeconds: Int,
         appName: String,
         reminderMessage: String,
-        showEyeCareTips: Boolean
+        showEyeCareTips: Boolean,
+        themeMode: AppThemeMode = AppThemeMode.DARK,
+        accentPalette: AppAccentPalette = AppAccentPalette.SAGE
     ) {
         mainHandler.post {
             if (overlayView != null) {
+                applyStyle(themeMode, accentPalette)
                 bindContent(appName, remainingSeconds, reminderMessage, showEyeCareTips)
             }
         }
@@ -64,12 +80,16 @@ class BreakOverlayController(private val context: Context) {
         usedOpens: Int,
         maxOpens: Int,
         reminderMessage: String,
-        showEyeCareTips: Boolean
+        showEyeCareTips: Boolean,
+        themeMode: AppThemeMode = AppThemeMode.DARK,
+        accentPalette: AppAccentPalette = AppAccentPalette.SAGE
     ) {
         mainHandler.post {
             if (!Settings.canDrawOverlays(context)) return@post
             if (overlayView == null) {
-                createAndAttachOverlay()
+                createAndAttachOverlay(themeMode, accentPalette)
+            } else {
+                applyStyle(themeMode, accentPalette)
             }
             badgeTextView?.text = "DAILY OPEN LIMIT REACHED"
             timerTextView?.text = "$usedOpens / $maxOpens"
@@ -93,38 +113,47 @@ class BreakOverlayController(private val context: Context) {
             timerTextView = null
             subtitleTextView = null
             messageTextView = null
+            homeButtonView = null
+            noteTextView = null
+            appliedStyleKey = null
         }
     }
 
-    private fun createAndAttachOverlay() {
+    private fun resolveIsDark(themeMode: AppThemeMode): Boolean {
+        return when (themeMode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> {
+                val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                nightMask == Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+    }
+
+    private fun createAndAttachOverlay(
+        themeMode: AppThemeMode,
+        accentPalette: AppAccentPalette
+    ) {
         val density = context.resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#FA000000"))
             setPadding(dp(28), dp(40), dp(28), dp(40))
         }
 
         val badge = TextView(context).apply {
             text = "STRICT BREAK COOLDOWN"
-            setTextColor(Color.parseColor("#84A98C"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             letterSpacing = 0.14f
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(8), dp(16), dp(8))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1C2B21"))
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.parseColor("#52796F"))
-            }
         }
         badgeTextView = badge
 
         val subtitle = TextView(context).apply {
-            setTextColor(Color.parseColor("#8E9B92"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
             setPadding(0, dp(22), 0, dp(8))
@@ -132,7 +161,6 @@ class BreakOverlayController(private val context: Context) {
         subtitleTextView = subtitle
 
         val timer = TextView(context).apply {
-            setTextColor(Color.parseColor("#F2F5F3"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 58f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -141,7 +169,6 @@ class BreakOverlayController(private val context: Context) {
         timerTextView = timer
 
         val message = TextView(context).apply {
-            setTextColor(Color.parseColor("#CAD2C5"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             gravity = Gravity.CENTER
             setLineSpacing(dp(4).toFloat(), 1.1f)
@@ -152,14 +179,9 @@ class BreakOverlayController(private val context: Context) {
         val homeButton = Button(context).apply {
             text = "Return to Home Screen"
             isAllCaps = false
-            setTextColor(Color.parseColor("#000000"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             setPadding(dp(26), dp(14), dp(26), dp(14))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#84A98C"))
-                cornerRadius = dp(16).toFloat()
-            }
             setOnClickListener {
                 val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                     addCategory(Intent.CATEGORY_HOME)
@@ -169,14 +191,15 @@ class BreakOverlayController(private val context: Context) {
                 dismissOverlay()
             }
         }
+        homeButtonView = homeButton
 
         val note = TextView(context).apply {
             text = "Selected apps stay locked until the timer completes."
-            setTextColor(Color.parseColor("#5C6960"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, 0)
         }
+        noteTextView = note
 
         root.addView(badge)
         root.addView(subtitle)
@@ -184,6 +207,9 @@ class BreakOverlayController(private val context: Context) {
         root.addView(message)
         root.addView(homeButton)
         root.addView(note)
+
+        overlayView = root
+        applyStyle(themeMode, accentPalette)
 
         val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -205,8 +231,52 @@ class BreakOverlayController(private val context: Context) {
 
         runCatching {
             windowManager.addView(root, params)
-            overlayView = root
+        }.onFailure {
+            overlayView = null
         }
+    }
+
+    private fun applyStyle(
+        themeMode: AppThemeMode,
+        accentPalette: AppAccentPalette
+    ) {
+        val isDark = resolveIsDark(themeMode)
+        val styleKey = isDark to accentPalette
+        if (appliedStyleKey == styleKey) return
+        appliedStyleKey = styleKey
+
+        val palette = buildStillnessPalette(isDark = isDark, accent = accentPalette)
+        val density = context.resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val bgBase = palette.background.toArgb()
+        val overlayBg = Color.argb(
+            250,
+            Color.red(bgBase),
+            Color.green(bgBase),
+            Color.blue(bgBase)
+        )
+        overlayView?.setBackgroundColor(overlayBg)
+
+        badgeTextView?.apply {
+            setTextColor(palette.primary.toArgb())
+            background = GradientDrawable().apply {
+                setColor(palette.primaryContainer.toArgb())
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), palette.primaryDeep.toArgb())
+            }
+        }
+        subtitleTextView?.setTextColor(palette.textSecondary.toArgb())
+        timerTextView?.setTextColor(palette.textPrimary.toArgb())
+        messageTextView?.setTextColor(palette.primarySoftText.toArgb())
+        homeButtonView?.apply {
+            setTextColor(palette.onPrimary.toArgb())
+            background = GradientDrawable().apply {
+                setColor(palette.primary.toArgb())
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+        noteTextView?.setTextColor(palette.textDim.toArgb())
     }
 
     private fun bindContent(

@@ -36,6 +36,8 @@ class WellnessSettingsRepository(private val context: Context) {
         val BREAK_END_TIMESTAMP = longPreferencesKey("break_end_timestamp")
         val BREAK_DURATION_SNAPSHOT_SECONDS = intPreferencesKey("break_duration_snapshot_seconds")
         val LAST_BROKEN_APP_NAME = stringPreferencesKey("last_broken_app_name")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
     }
 
     val settingsFlow: Flow<WellnessSettings> = context.wellnessDataStore.data
@@ -63,7 +65,9 @@ class WellnessSettingsRepository(private val context: Context) {
                 isMonitoringEnabled = prefs[Keys.IS_MONITORING_ENABLED] ?: true,
                 breakEndTimestampMillis = prefs[Keys.BREAK_END_TIMESTAMP] ?: 0L,
                 breakDurationSnapshotSeconds = prefs[Keys.BREAK_DURATION_SNAPSHOT_SECONDS] ?: 300,
-                lastBrokenAppName = prefs[Keys.LAST_BROKEN_APP_NAME] ?: ""
+                lastBrokenAppName = prefs[Keys.LAST_BROKEN_APP_NAME] ?: "",
+                themeMode = AppThemeMode.fromStored(prefs[Keys.THEME_MODE]),
+                accentPalette = AppAccentPalette.fromStored(prefs[Keys.ACCENT_PALETTE])
             )
         }
 
@@ -119,6 +123,14 @@ class WellnessSettingsRepository(private val context: Context) {
 
     suspend fun setMonitoringEnabled(enabled: Boolean) {
         context.wellnessDataStore.edit { it[Keys.IS_MONITORING_ENABLED] = enabled }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.wellnessDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAccentPalette(palette: AppAccentPalette) {
+        context.wellnessDataStore.edit { it[Keys.ACCENT_PALETTE] = palette.name }
     }
 
     suspend fun startBreakCooldown(

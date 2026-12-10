@@ -52,7 +52,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -65,15 +64,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.StillnessApplication
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.OledBlack
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageMist
-import com.example.ui.theme.SagePrimary
+import com.example.data.preferences.WellnessSettings
 import com.example.ui.theme.StillnessTheme
-import com.example.ui.theme.SubtleDimText
+import com.example.ui.theme.StillnessThemeTokens
 import com.example.ui.theme.WarmOffWhite
+import com.example.ui.theme.artworkTintColorFilter
+import com.example.ui.theme.isThemeDark
 
 class BreakLockActivity : ComponentActivity() {
 
@@ -90,7 +86,30 @@ class BreakLockActivity : ComponentActivity() {
         app.overlayController.dismissOverlay()
 
         setContent {
-            StillnessTheme {
+            val settings by app.settingsRepository.settingsFlow.collectAsStateWithLifecycle(
+                initialValue = WellnessSettings()
+            )
+            val dark = isThemeDark(settings.themeMode)
+
+            LaunchedEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (dark) {
+                        SystemBarStyle.dark(android.graphics.Color.BLACK)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (dark) {
+                        SystemBarStyle.dark(android.graphics.Color.BLACK)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
+
+            StillnessTheme(
+                themeMode = settings.themeMode,
+                accentPalette = settings.accentPalette
+            ) {
                 val liveState by app.coordinator.liveState.collectAsStateWithLifecycle()
 
                 LaunchedEffect(liveState.isOnBreak, liveState.isDailyOpenLimitLocked) {
@@ -142,6 +161,7 @@ private fun BreakLockScreen(
     showEyeCareTips: Boolean,
     onGoHome: () -> Unit
 ) {
+    val tokens = StillnessThemeTokens.colors
     val progress = if (isDailyLimitLock) {
         1f
     } else if (totalSeconds > 0) {
@@ -168,7 +188,7 @@ private fun BreakLockScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OledBlack)
+            .background(tokens.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center
     ) {
@@ -185,8 +205,8 @@ private fun BreakLockScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Surface(
                     shape = CircleShape,
-                    color = SageContainer,
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    color = tokens.primaryContainer,
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -196,13 +216,13 @@ private fun BreakLockScreen(
                         Icon(
                             imageVector = Icons.Filled.Lock,
                             contentDescription = stringResource(R.string.cd_lock_badge),
-                            tint = SagePrimary,
+                            tint = tokens.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = if (isDailyLimitLock) "DAILY OPEN LIMIT REACHED" else "STRICT COOLDOWN ACTIVE",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SageMist
+                            color = tokens.primarySoftText
                         )
                     }
                 }
@@ -214,15 +234,16 @@ private fun BreakLockScreen(
                         .fillMaxWidth()
                         .height(148.dp),
                     shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, ObsidianBorder),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianElevated)
+                    border = BorderStroke(1.dp, tokens.border),
+                    colors = CardDefaults.cardColors(containerColor = tokens.surfaceElevated)
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Image(
                             painter = painterResource(id = R.drawable.img_wellness_thumbnail_1796750600621),
                             contentDescription = stringResource(R.string.cd_wellness_thumbnail),
                             modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+                            contentScale = ContentScale.Crop,
+                            colorFilter = artworkTintColorFilter(tokens.accentPalette)
                         )
                         Box(
                             modifier = Modifier
@@ -231,7 +252,7 @@ private fun BreakLockScreen(
                                     Brush.verticalGradient(
                                         colors = listOf(
                                             Color.Transparent,
-                                            OledBlack.copy(alpha = 0.72f)
+                                            Color.Black.copy(alpha = 0.74f)
                                         )
                                     )
                                 )
@@ -264,14 +285,14 @@ private fun BreakLockScreen(
                     CircularProgressIndicator(
                         progress = { 1f },
                         modifier = Modifier.fillMaxSize(),
-                        color = ObsidianBorder,
+                        color = tokens.border,
                         strokeWidth = 6.dp,
                         strokeCap = StrokeCap.Round
                     )
                     CircularProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxSize(),
-                        color = SagePrimary,
+                        color = tokens.primary,
                         strokeWidth = 6.dp,
                         strokeCap = StrokeCap.Round
                     )
@@ -279,14 +300,14 @@ private fun BreakLockScreen(
                         Text(
                             text = if (isDailyLimitLock) "$dailyUsed/$dailyMax" else formattedTimer,
                             style = MaterialTheme.typography.displayLarge,
-                            color = WarmOffWhite,
+                            color = tokens.textPrimary,
                             modifier = Modifier.testTag("break_lock_countdown")
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (isDailyLimitLock) "OPENS USED TODAY" else "REST YOUR EYES",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SagePrimary
+                            color = tokens.primary
                         )
                     }
                 }
@@ -296,7 +317,7 @@ private fun BreakLockScreen(
                 Text(
                     text = reminderMessage,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = SageMist,
+                    color = tokens.textPrimary,
                     textAlign = TextAlign.Center
                 )
 
@@ -304,8 +325,8 @@ private fun BreakLockScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = ObsidianElevated,
-                        border = BorderStroke(1.dp, ObsidianBorder),
+                        color = tokens.surfaceElevated,
+                        border = BorderStroke(1.dp, tokens.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -316,13 +337,13 @@ private fun BreakLockScreen(
                             Icon(
                                 imageVector = Icons.Outlined.RemoveRedEye,
                                 contentDescription = null,
-                                tint = SagePrimary,
+                                tint = tokens.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "20-20-20 Eye Wellness: Look away at something 20 feet away, blink slowly, and roll your shoulders.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = tokens.textSecondary
                             )
                         }
                     }
@@ -342,8 +363,8 @@ private fun BreakLockScreen(
                         .testTag("break_lock_home_button"),
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = SagePrimary,
-                        contentColor = OledBlack
+                        containerColor = tokens.primary,
+                        contentColor = tokens.onPrimary
                     )
                 ) {
                     Icon(
@@ -367,7 +388,7 @@ private fun BreakLockScreen(
                         "Cooldown cannot be skipped. Monitored apps remain locked."
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = SubtleDimText,
+                    color = tokens.textDim,
                     textAlign = TextAlign.Center
                 )
             }

@@ -1,9 +1,12 @@
 package com.example
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.example.data.local.AppDatabase
 import com.example.data.preferences.WellnessSettingsRepository
 import com.example.data.repository.WellnessRepository
+import com.example.domain.LauncherIconManager
 import com.example.domain.SessionMonitorCoordinator
 import com.example.service.BreakOverlayController
 import com.example.service.NotificationHelper
@@ -16,7 +19,8 @@ class StillnessApplication : Application() {
         WellnessRepository(
             context = this,
             monitoredAppDao = database.monitoredAppDao(),
-            breakHistoryDao = database.breakHistoryDao()
+            breakHistoryDao = database.breakHistoryDao(),
+            usageSessionDao = database.usageSessionDao()
         )
     }
     val notificationHelper: NotificationHelper by lazy { NotificationHelper(this) }
@@ -31,9 +35,37 @@ class StillnessApplication : Application() {
         )
     }
 
+    private var startedActivityCount = 0
+    private var isChangingConfigurations = false
+
     override fun onCreate() {
         super.onCreate()
         // Touch coordinator on startup so break cooldowns survive restarts
         coordinator
+
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+            override fun onActivityStarted(activity: Activity) {
+                isChangingConfigurations = false
+                startedActivityCount += 1
+            }
+
+            override fun onActivityResumed(activity: Activity) = Unit
+
+            override fun onActivityPaused(activity: Activity) = Unit
+
+            override fun onActivityStopped(activity: Activity) {
+                isChangingConfigurations = activity.isChangingConfigurations
+                startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                if (!isChangingConfigurations && startedActivityCount == 0) {
+                    LauncherIconManager.applyPendingIconIfNeeded(applicationContext)
+                }
+            }
+
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
     }
 }

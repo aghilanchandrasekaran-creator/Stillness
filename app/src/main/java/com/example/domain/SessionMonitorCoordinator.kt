@@ -60,6 +60,15 @@ class SessionMonitorCoordinator(
     private var continuousElapsedSeconds: Int = 0
 
     @Volatile
+    private var sessionOwnerPackage: String? = null
+
+    @Volatile
+    private var sessionOwnerName: String? = null
+
+    @Volatile
+    private var sessionOwnerElapsedSeconds: Int = 0
+
+    @Volatile
     private var lastLeftMonitoredAtMillis: Long = 0L
 
     @Volatile
@@ -137,9 +146,15 @@ class SessionMonitorCoordinator(
             if (trackedAppPackage == null && lastLeftMonitoredAtMillis > 0L) {
                 val awayMillis = now - lastLeftMonitoredAtMillis
                 if (awayMillis > settings.graceResetSeconds * 1000L) {
+                    flushPendingUsageSession(wasBlocked = false)
                     continuousElapsedSeconds = 0
                 }
             }
+            if (sessionOwnerPackage != null && sessionOwnerPackage != monitored.packageName) {
+                flushPendingUsageSession(wasBlocked = false)
+            }
+            sessionOwnerPackage = monitored.packageName
+            sessionOwnerName = monitored.appName
             trackedAppPackage = monitored.packageName
             trackedAppName = monitored.appName
             lastLeftMonitoredAtMillis = 0L
@@ -239,7 +254,9 @@ class SessionMonitorCoordinator(
                     totalSeconds = totalSec,
                     appName = settings.lastBrokenAppName,
                     reminderMessage = settings.reminderMessage,
-                    showEyeCareTips = settings.showEyeCareTips
+                    showEyeCareTips = settings.showEyeCareTips,
+                    themeMode = settings.themeMode,
+                    accentPalette = settings.accentPalette
                 )
                 val fgPkg = currentForegroundPackage
                 if (fgPkg != null && monitoredAppsMap.containsKey(fgPkg)) {
@@ -268,6 +285,7 @@ class SessionMonitorCoordinator(
             }
 
             continuousElapsedSeconds += 1
+            sessionOwnerElapsedSeconds += 1
             val limitSeconds = settings.sessionLimitMinutes * 60
 
             if (settings.showLiveTimerNotification) {
@@ -282,15 +300,26 @@ class SessionMonitorCoordinator(
 
             if (continuousElapsedSeconds >= limitSeconds) {
                 val triggeredDuration = continuousElapsedSeconds
+                val appElapsed = sessionOwnerElapsedSeconds.coerceAtLeast(1)
                 val breakSec = settings.breakDurationMinutes * 60
                 val endMillis = now + breakSec * 1000L
 
                 continuousElapsedSeconds = 0
+                sessionOwnerPackage = null
+                sessionOwnerName = null
+                sessionOwnerElapsedSeconds = 0
                 trackedAppPackage = null
                 trackedAppName = null
                 lastLeftMonitoredAtMillis = 0L
 
                 notificationHelper.clearLiveTimerNotification()
+                wellnessRepository.recordUsageSession(
+                    packageName = activePkg,
+                    appName = activeName,
+                    durationSeconds = appElapsed,
+                    wasBlocked = true,
+                    endedAtTimestamp = now
+                )
                 wellnessRepository.incrementDailyOpenCount(activePkg)
                 settingsRepository.startBreakCooldown(
                     endTimestampMillis = endMillis,
@@ -358,7 +387,9 @@ class SessionMonitorCoordinator(
             remainingSeconds = remainingSeconds,
             totalSeconds = totalSeconds,
             reminderMessage = settings.reminderMessage,
-            showEyeCareTips = settings.showEyeCareTips
+            showEyeCareTips = settings.showEyeCareTips,
+            themeMode = settings.themeMode,
+            accentPalette = settings.accentPalette
         )
 
         // 3. Also bring up full-screen BreakLockActivity for distraction-free OLED lock experience
@@ -398,7 +429,9 @@ class SessionMonitorCoordinator(
             usedOpens = usedOpens,
             maxOpens = maxOpens,
             reminderMessage = settings.reminderMessage,
-            showEyeCareTips = settings.showEyeCareTips
+            showEyeCareTips = settings.showEyeCareTips,
+            themeMode = settings.themeMode,
+            accentPalette = settings.accentPalette
         )
         val intent = Intent(context, BreakLockActivity::class.java).apply {
             addFlags(
@@ -410,7 +443,27 @@ class SessionMonitorCoordinator(
         runCatching { context.startActivity(intent) }
     }
 
+    private fun flushPendingUsageSession(wasBlocked: Boolean) {
+        val pkg = sessionOwnerPackage
+        val name = sessionOwnerName
+        val sec = sessionOwnerElapsedSeconds
+        sessionOwnerPackage = null
+        sessionOwnerName = null
+        sessionOwnerElapsedSeconds = 0
+        if (pkg != null && name != null && sec >= 5) {
+            scope.launch {
+                wellnessRepository.recordUsageSession(
+                    packageName = pkg,
+                    appName = name,
+                    durationSeconds = sec,
+                    wasBlocked = wasBlocked
+                )
+            }
+        }
+    }
+
     private fun resetTrackingState() {
+        flushPendingUsageSession(wasBlocked = false)
         trackedAppPackage = null
         trackedAppName = null
         continuousElapsedSeconds = 0

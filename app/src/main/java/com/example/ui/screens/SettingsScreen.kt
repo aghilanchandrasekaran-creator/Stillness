@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,17 +20,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
@@ -60,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -68,27 +77,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.preferences.AppAccentPalette
+import com.example.data.preferences.AppThemeMode
 import com.example.ui.WellnessUiState
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.MutedSlateSage
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OledBlack
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageMist
-import com.example.ui.theme.SagePrimary
-import com.example.ui.theme.SoftRoseError
-import com.example.ui.theme.SubtleDimText
-import com.example.ui.theme.TerracottaAlert
-import com.example.ui.theme.TerracottaContainer
-import com.example.ui.theme.WarmOffWhite
+import com.example.ui.theme.StillnessThemeTokens
+import com.example.ui.theme.accentPreviewSwatch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: WellnessUiState,
+    onUpdateThemeMode: (AppThemeMode) -> Unit,
+    onUpdateAccentPalette: (AppAccentPalette) -> Unit,
     onUpdateSessionLimit: (Int) -> Unit,
     onUpdateBreakDuration: (Int) -> Unit,
     onUpdateGraceReset: (Int) -> Unit,
@@ -105,6 +107,7 @@ fun SettingsScreen(
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tokens = StillnessThemeTokens.colors
     val settings = state.settings
     val locked = state.isSettingsLocked
     val focusManager = LocalFocusManager.current
@@ -119,9 +122,9 @@ fun SettingsScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            containerColor = ObsidianElevated,
-            titleContentColor = WarmOffWhite,
-            textContentColor = MutedSlateSage,
+            containerColor = tokens.surfaceElevated,
+            titleContentColor = tokens.textPrimary,
+            textContentColor = tokens.textSecondary,
             title = { Text("Clear Break History?") },
             text = { Text("This deletes your local eye-rest break logs from this device.") },
             confirmButton = {
@@ -129,12 +132,12 @@ fun SettingsScreen(
                     onClearHistory()
                     showClearDialog = false
                 }) {
-                    Text("Clear", color = SoftRoseError)
+                    Text("Clear", color = tokens.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel", color = SagePrimary)
+                    Text("Cancel", color = tokens.primary)
                 }
             }
         )
@@ -143,7 +146,7 @@ fun SettingsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(OledBlack),
+            .background(tokens.background),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -156,15 +159,15 @@ fun SettingsScreen(
             item {
                 Column {
                     Text(
-                        text = "Break & Guard Settings",
+                        text = "Settings",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = WarmOffWhite
+                        color = tokens.textPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Customize session limits, break cooldown periods, and your eye-rest reminder.",
+                        text = "Personalize your calm theme, session limits, break cooldowns, and reminder text.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSlateSage
+                        color = tokens.textSecondary
                     )
                 }
             }
@@ -173,8 +176,8 @@ fun SettingsScreen(
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = TerracottaContainer,
-                        border = BorderStroke(1.dp, TerracottaAlert.copy(alpha = 0.5f)),
+                        color = tokens.alertContainer,
+                        border = BorderStroke(1.dp, tokens.alert.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -185,25 +188,35 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.Lock,
                                 contentDescription = null,
-                                tint = TerracottaAlert,
+                                tint = tokens.alert,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = "Strict guard active: timer and lock settings are frozen until your break finishes.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TerracottaAlert
+                                color = tokens.alert
                             )
                         }
                     }
                 }
             }
 
+            // 0. Minimalist Theme & Accent Customization
+            item {
+                AppearanceSettingsCard(
+                    selectedThemeMode = settings.themeMode,
+                    selectedAccent = settings.accentPalette,
+                    onSelectThemeMode = onUpdateThemeMode,
+                    onSelectAccent = onUpdateAccentPalette
+                )
+            }
+
             // 1. Continuous Usage Limit
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -221,19 +234,19 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Timer,
                                     contentDescription = null,
-                                    tint = SagePrimary,
+                                    tint = tokens.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
                                     text = "Continuous Usage Limit",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = WarmOffWhite
+                                    color = tokens.textPrimary
                                 )
                             }
                             Text(
                                 text = "${settings.sessionLimitMinutes} min",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = SagePrimary,
+                                color = tokens.primary,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.testTag("session_limit_value")
@@ -243,7 +256,7 @@ fun SettingsScreen(
                         Text(
                             text = "Automatically exits to Home after this much uninterrupted use of a watched app.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateSage
+                            color = tokens.textSecondary
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
@@ -281,9 +294,9 @@ fun SettingsScreen(
                                 enabled = !locked,
                                 modifier = Modifier.weight(1f),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = SagePrimary,
-                                    activeTrackColor = SagePrimary,
-                                    inactiveTrackColor = ObsidianBorder
+                                    thumbColor = tokens.primary,
+                                    activeTrackColor = tokens.primary,
+                                    inactiveTrackColor = tokens.border
                                 )
                             )
                             MinuteNumberBox(
@@ -303,8 +316,8 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -315,7 +328,7 @@ fun SettingsScreen(
                             Text(
                                 text = "Break Cooldown Duration",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = WarmOffWhite,
+                                color = tokens.textPrimary,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 12.dp)
@@ -323,7 +336,7 @@ fun SettingsScreen(
                             Text(
                                 text = "${settings.breakDurationMinutes} min",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = SagePrimary,
+                                color = tokens.primary,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.testTag("break_duration_value")
@@ -333,7 +346,7 @@ fun SettingsScreen(
                         Text(
                             text = "Strict unskippable rest period before watched apps can be reopened.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateSage
+                            color = tokens.textSecondary
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
@@ -371,9 +384,9 @@ fun SettingsScreen(
                                 enabled = !locked,
                                 modifier = Modifier.weight(1f),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = SagePrimary,
-                                    activeTrackColor = SagePrimary,
-                                    inactiveTrackColor = ObsidianBorder
+                                    thumbColor = tokens.primary,
+                                    activeTrackColor = tokens.primary,
+                                    inactiveTrackColor = tokens.border
                                 )
                             )
                             MinuteNumberBox(
@@ -393,8 +406,8 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -405,7 +418,7 @@ fun SettingsScreen(
                             Text(
                                 text = "Away Reset Grace Window",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = WarmOffWhite,
+                                color = tokens.textPrimary,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 12.dp)
@@ -413,7 +426,7 @@ fun SettingsScreen(
                             Text(
                                 text = "${settings.graceResetSeconds}s",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = SagePrimary,
+                                color = tokens.primary,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -422,7 +435,7 @@ fun SettingsScreen(
                         Text(
                             text = "How long you must stay out of watched apps before the continuous timer resets.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateSage
+                            color = tokens.textSecondary
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         FlowRow(
@@ -447,8 +460,8 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -466,13 +479,13 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Repeat,
                                     contentDescription = null,
-                                    tint = SagePrimary,
+                                    tint = tokens.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
                                     text = "Daily App Open Limit",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = WarmOffWhite
+                                    color = tokens.textPrimary
                                 )
                             }
                             Text(
@@ -482,7 +495,7 @@ fun SettingsScreen(
                                     "${settings.maxDailyOpens}x / day"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = SagePrimary,
+                                color = tokens.primary,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.testTag("max_daily_opens_value")
@@ -492,7 +505,7 @@ fun SettingsScreen(
                         Text(
                             text = "Opening a watched app starts the session timer; reopening within that period doesn't count. Once the timer ends, it counts as 1 open.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateSage
+                            color = tokens.textSecondary
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
@@ -530,7 +543,7 @@ fun SettingsScreen(
                                     onUpdateMaxDailyOpens((settings.maxDailyOpens - 1).coerceAtLeast(0))
                                 },
                                 enabled = !locked && settings.maxDailyOpens > 0,
-                                border = BorderStroke(1.dp, ObsidianBorder),
+                                border = BorderStroke(1.dp, tokens.border),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -539,7 +552,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Remove,
                                     contentDescription = "Decrease open limit",
-                                    tint = SagePrimary,
+                                    tint = tokens.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -550,9 +563,9 @@ fun SettingsScreen(
                                 enabled = !locked,
                                 modifier = Modifier.weight(1f),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = SagePrimary,
-                                    activeTrackColor = SagePrimary,
-                                    inactiveTrackColor = ObsidianBorder
+                                    thumbColor = tokens.primary,
+                                    activeTrackColor = tokens.primary,
+                                    inactiveTrackColor = tokens.border
                                 )
                             )
                             OutlinedButton(
@@ -560,7 +573,7 @@ fun SettingsScreen(
                                     onUpdateMaxDailyOpens((settings.maxDailyOpens + 1).coerceAtMost(50))
                                 },
                                 enabled = !locked && settings.maxDailyOpens < 50,
-                                border = BorderStroke(1.dp, ObsidianBorder),
+                                border = BorderStroke(1.dp, tokens.border),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -569,7 +582,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Add,
                                     contentDescription = "Increase open limit",
-                                    tint = SagePrimary,
+                                    tint = tokens.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -580,14 +593,14 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = onResetDailyOpenCounts,
                                 enabled = !locked,
-                                border = BorderStroke(1.dp, ObsidianBorder),
+                                border = BorderStroke(1.dp, tokens.border),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("reset_open_counts_button")
                             ) {
                                 Text(
                                     text = "Reset Today's Open Counts",
-                                    color = MutedSlateSage,
+                                    color = tokens.textSecondary,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -601,8 +614,8 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -612,13 +625,13 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.Notifications,
                                 contentDescription = null,
-                                tint = SagePrimary,
+                                tint = tokens.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "Reminder Message",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = WarmOffWhite
+                                color = tokens.textPrimary
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
@@ -632,13 +645,13 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .testTag("reminder_message_input"),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = ObsidianElevated,
-                                unfocusedContainerColor = ObsidianElevated,
-                                focusedBorderColor = SagePrimary,
-                                unfocusedBorderColor = ObsidianBorder,
-                                focusedTextColor = WarmOffWhite,
-                                unfocusedTextColor = WarmOffWhite,
-                                cursorColor = SagePrimary
+                                focusedContainerColor = tokens.surfaceElevated,
+                                unfocusedContainerColor = tokens.surfaceElevated,
+                                focusedBorderColor = tokens.primary,
+                                unfocusedBorderColor = tokens.border,
+                                focusedTextColor = tokens.textPrimary,
+                                unfocusedTextColor = tokens.textPrimary,
+                                cursorColor = tokens.primary
                             )
                         )
                         Spacer(modifier = Modifier.height(10.dp))
@@ -649,13 +662,13 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = onResetReminderMessage,
                                 enabled = !locked,
-                                border = BorderStroke(1.dp, ObsidianBorder),
+                                border = BorderStroke(1.dp, tokens.border),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(
                                     text = "Reset Default",
-                                    color = MutedSlateSage,
+                                    color = tokens.textSecondary,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -664,8 +677,8 @@ fun SettingsScreen(
                                 onClick = { onUpdateReminderMessage(draftReminder) },
                                 enabled = !locked && draftReminder.isNotBlank() && draftReminder != settings.reminderMessage,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = SagePrimary,
-                                    contentColor = OledBlack
+                                    containerColor = tokens.primary,
+                                    contentColor = tokens.onPrimary
                                 ),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier
@@ -680,7 +693,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 14.dp))
+                        HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 14.dp))
 
                         SettingToggleRow(
                             title = "Show 20-20-20 Eye-Care Tips",
@@ -697,8 +710,8 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -708,13 +721,13 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Filled.Security,
                                 contentDescription = null,
-                                tint = SagePrimary,
+                                tint = tokens.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "Security & Alerts",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = WarmOffWhite
+                                color = tokens.textPrimary
                             )
                         }
                         Spacer(modifier = Modifier.height(12.dp))
@@ -726,7 +739,7 @@ fun SettingsScreen(
                             enabled = !locked,
                             onCheckedChange = onToggleLockSettingsDuringBreak
                         )
-                        HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 10.dp))
+                        HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 10.dp))
                         SettingToggleRow(
                             title = "Live Session Timer Notification",
                             subtitle = "Show silent countdown while watching selected apps",
@@ -734,7 +747,7 @@ fun SettingsScreen(
                             enabled = true,
                             onCheckedChange = onToggleLiveTimerNotification
                         )
-                        HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 10.dp))
+                        HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 10.dp))
                         SettingToggleRow(
                             title = "Gentle Vibration on Break",
                             subtitle = "Tactile alert when session limit is reached",
@@ -742,7 +755,7 @@ fun SettingsScreen(
                             enabled = true,
                             onCheckedChange = onToggleVibrateOnBreak
                         )
-                        HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 10.dp))
+                        HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 10.dp))
                         SettingToggleRow(
                             title = "Notification Chime",
                             subtitle = "Play reminder tone when break starts",
@@ -756,7 +769,7 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = onTestBreak,
                             enabled = !state.liveState.isOnBreak,
-                            border = BorderStroke(1.dp, SagePrimary.copy(alpha = 0.6f)),
+                            border = BorderStroke(1.dp, tokens.primary.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -764,7 +777,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = "Test Break Alert & Overlay (15s)",
-                                color = SagePrimary
+                                color = tokens.primary
                             )
                         }
                     }
@@ -775,38 +788,38 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianElevated),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surfaceElevated),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Text(
                             text = "On-Device Privacy Guarantee",
                             style = MaterialTheme.typography.titleMedium,
-                            color = WarmOffWhite
+                            color = tokens.textPrimary
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Stillness requests zero internet permissions, disables cloud/ADB backups, never reads screen text, and secures the break lock screen against screenshots.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateSage
+                            color = tokens.textSecondary
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = { showClearDialog = true },
                             enabled = state.recentBreaks.isNotEmpty(),
-                            border = BorderStroke(1.dp, ObsidianBorder),
+                            border = BorderStroke(1.dp, tokens.border),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
                                 contentDescription = null,
-                                tint = if (state.recentBreaks.isNotEmpty()) SoftRoseError else SubtleDimText,
+                                tint = if (state.recentBreaks.isNotEmpty()) tokens.error else tokens.textDim,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.size(8.dp))
                             Text(
                                 text = "Clear Local Break History",
-                                color = if (state.recentBreaks.isNotEmpty()) SoftRoseError else SubtleDimText
+                                color = if (state.recentBreaks.isNotEmpty()) tokens.error else tokens.textDim
                             )
                         }
                     }
@@ -819,6 +832,191 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun AppearanceSettingsCard(
+    selectedThemeMode: AppThemeMode,
+    selectedAccent: AppAccentPalette,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectAccent: (AppAccentPalette) -> Unit
+) {
+    val tokens = StillnessThemeTokens.colors
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(1.dp, tokens.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("appearance_settings_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Palette,
+                        contentDescription = null,
+                        tint = tokens.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Appearance",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = tokens.textPrimary
+                    )
+                }
+                Text(
+                    text = "${selectedThemeMode.label} · ${selectedAccent.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.primary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // Minimalist segmented surface selector: Dark / Light / Auto
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = tokens.surfaceElevated,
+                border = BorderStroke(1.dp, tokens.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        val selected = mode == selectedThemeMode
+                        val modeIcon = when (mode) {
+                            AppThemeMode.DARK -> Icons.Outlined.DarkMode
+                            AppThemeMode.LIGHT -> Icons.Outlined.LightMode
+                            AppThemeMode.SYSTEM -> Icons.Outlined.Contrast
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) tokens.primaryContainer else tokens.surfaceElevated,
+                            border = if (selected) {
+                                BorderStroke(1.dp, tokens.primary.copy(alpha = 0.65f))
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectThemeMode(mode) }
+                                .testTag("theme_mode_${mode.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = modeIcon,
+                                    contentDescription = null,
+                                    tint = if (selected) tokens.primary else tokens.textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) tokens.primary else tokens.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Accent Palette",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AppAccentPalette.entries.forEach { palette ->
+                        val selected = palette == selectedAccent
+                        val swatch = accentPreviewSwatch(palette, isDark = tokens.isDark)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectAccent(palette) }
+                                .padding(vertical = 6.dp)
+                                .testTag("accent_palette_${palette.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(2.dp, tokens.textPrimary, CircleShape)
+                                        } else {
+                                            Modifier.border(1.dp, tokens.border, CircleShape)
+                                        }
+                                    )
+                                    .padding(3.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "${palette.label} selected",
+                                        tint = if (tokens.isDark) {
+                                            tokens.background
+                                        } else {
+                                            tokens.onPrimary
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = palette.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) tokens.textPrimary else tokens.textSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PresetChip(
     label: String,
     selected: Boolean,
@@ -826,22 +1024,23 @@ private fun PresetChip(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val tokens = StillnessThemeTokens.colors
     FilterChip(
         selected = selected,
         onClick = onClick,
         enabled = enabled,
         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = SageContainer,
-            selectedLabelColor = SagePrimary,
-            containerColor = ObsidianElevated,
-            labelColor = SageMist
+            selectedContainerColor = tokens.primaryContainer,
+            selectedLabelColor = tokens.primary,
+            containerColor = tokens.surfaceElevated,
+            labelColor = tokens.primarySoftText
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled,
             selected = selected,
-            borderColor = ObsidianBorder,
-            selectedBorderColor = SagePrimary
+            borderColor = tokens.border,
+            selectedBorderColor = tokens.primary
         ),
         modifier = Modifier.testTag(testTag)
     )
@@ -855,6 +1054,7 @@ private fun SettingToggleRow(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val tokens = StillnessThemeTokens.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -864,12 +1064,12 @@ private fun SettingToggleRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = WarmOffWhite
+                color = tokens.textPrimary
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MutedSlateSage
+                color = tokens.textSecondary
             )
         }
         Switch(
@@ -878,11 +1078,11 @@ private fun SettingToggleRow(
             enabled = enabled,
             modifier = Modifier.minimumInteractiveComponentSize(),
             colors = SwitchDefaults.colors(
-                checkedThumbColor = OledBlack,
-                checkedTrackColor = SagePrimary,
-                uncheckedThumbColor = MutedSlateSage,
-                uncheckedTrackColor = ObsidianElevated,
-                uncheckedBorderColor = ObsidianBorder
+                checkedThumbColor = tokens.onPrimary,
+                checkedTrackColor = tokens.primary,
+                uncheckedThumbColor = tokens.textSecondary,
+                uncheckedTrackColor = tokens.surfaceElevated,
+                uncheckedBorderColor = tokens.border
             )
         )
     }
@@ -897,6 +1097,7 @@ private fun MinuteNumberBox(
     onValueCommit: (Int) -> Unit,
     testTag: String
 ) {
+    val tokens = StillnessThemeTokens.colors
     val focusManager = LocalFocusManager.current
     var isFocused by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf(value.toString()) }
@@ -909,13 +1110,13 @@ private fun MinuteNumberBox(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = ObsidianElevated,
+        color = tokens.surfaceElevated,
         border = BorderStroke(
             width = 1.dp,
             color = when {
-                !enabled -> ObsidianBorder.copy(alpha = 0.5f)
-                isFocused -> SagePrimary
-                else -> ObsidianBorder
+                !enabled -> tokens.border.copy(alpha = 0.5f)
+                isFocused -> tokens.primary
+                else -> tokens.border
             }
         ),
         modifier = Modifier
@@ -941,9 +1142,9 @@ private fun MinuteNumberBox(
                 },
                 enabled = enabled,
                 singleLine = true,
-                cursorBrush = SolidColor(SagePrimary),
+                cursorBrush = SolidColor(tokens.primary),
                 textStyle = MaterialTheme.typography.titleMedium.copy(
-                    color = if (enabled) WarmOffWhite else MutedSlateSage,
+                    color = if (enabled) tokens.textPrimary else tokens.textSecondary,
                     fontFamily = JetBrainsMonoFamily,
                     textAlign = TextAlign.End
                 ),
@@ -987,7 +1188,7 @@ private fun MinuteNumberBox(
             Text(
                 text = "m",
                 style = MaterialTheme.typography.labelMedium,
-                color = MutedSlateSage,
+                color = tokens.textSecondary,
                 maxLines = 1,
                 softWrap = false
             )

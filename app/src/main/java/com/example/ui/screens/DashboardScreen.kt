@@ -69,18 +69,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.BreakHistoryEntity
 import com.example.ui.WellnessUiState
-import com.example.ui.theme.MutedSlateSage
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OledBlack
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageMist
-import com.example.ui.theme.SagePrimary
-import com.example.ui.theme.SubtleDimText
-import com.example.ui.theme.TerracottaAlert
-import com.example.ui.theme.TerracottaContainer
+import com.example.ui.theme.StillnessThemeTokens
 import com.example.ui.theme.WarmOffWhite
+import com.example.ui.theme.artworkTintColorFilter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,6 +90,7 @@ fun DashboardScreen(
     onOpenBreakLockScreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tokens = StillnessThemeTokens.colors
     val live = state.liveState
     val settings = state.settings
     val perms = state.permissionStatus
@@ -106,7 +98,7 @@ fun DashboardScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(OledBlack),
+            .background(tokens.background),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -196,8 +188,8 @@ fun DashboardScreen(
             item {
                 Card(
                     shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                    border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -215,18 +207,18 @@ fun DashboardScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Apps,
                                     contentDescription = null,
-                                    tint = SagePrimary,
+                                    tint = tokens.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
                                     text = "Guarded Apps",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = WarmOffWhite
+                                    color = tokens.textPrimary
                                 )
                             }
                             OutlinedButton(
                                 onClick = onNavigateToApps,
-                                border = BorderStroke(1.dp, ObsidianBorder),
+                                border = BorderStroke(1.dp, tokens.border),
                                 shape = MaterialTheme.shapes.small,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("dashboard_manage_apps_button")
@@ -234,7 +226,7 @@ fun DashboardScreen(
                                 Text(
                                     text = if (state.monitoredApps.isEmpty()) "Select Apps" else "Manage",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = SagePrimary,
+                                    color = tokens.primary,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -247,7 +239,7 @@ fun DashboardScreen(
                             Text(
                                 text = "No apps are being monitored yet. Select the video or social media apps you want Stillness to close after ${settings.sessionLimitMinutes} minutes.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MutedSlateSage
+                                color = tokens.textSecondary
                             )
                         } else {
                             FlowRow(
@@ -257,13 +249,13 @@ fun DashboardScreen(
                                 state.monitoredApps.forEach { app ->
                                     Surface(
                                         shape = MaterialTheme.shapes.small,
-                                        color = ObsidianElevated,
-                                        border = BorderStroke(1.dp, ObsidianBorder)
+                                        color = tokens.surfaceElevated,
+                                        border = BorderStroke(1.dp, tokens.border)
                                     ) {
                                         Text(
                                             text = app.appName,
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = SageMist,
+                                            color = tokens.primarySoftText,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
@@ -279,7 +271,7 @@ fun DashboardScreen(
                 Text(
                     text = "Recent Eye-Rest Breaks",
                     style = MaterialTheme.typography.titleMedium,
-                    color = WarmOffWhite,
+                    color = tokens.textPrimary,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -288,8 +280,8 @@ fun DashboardScreen(
                 item {
                     Card(
                         shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                        border = BorderStroke(1.dp, ObsidianBorder)
+                        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+                        border = BorderStroke(1.dp, tokens.border)
                     ) {
                         Row(
                             modifier = Modifier
@@ -301,13 +293,13 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.Outlined.RemoveRedEye,
                                 contentDescription = null,
-                                tint = MutedSlateSage,
+                                tint = tokens.textSecondary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
                                 text = "Your enforced breaks and completed cooldowns will appear here privately on-device.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MutedSlateSage
+                                color = tokens.textSecondary
                             )
                         }
                     }
@@ -333,10 +325,11 @@ private fun WellnessHeroCard(
     onToggleMonitoring: (Boolean) -> Unit,
     isLocked: Boolean
 ) {
+    val tokens = StillnessThemeTokens.colors
     Card(
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(1.dp, ObsidianBorder)
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(1.dp, tokens.border)
     ) {
         Column {
             Box(
@@ -348,7 +341,8 @@ private fun WellnessHeroCard(
                     painter = painterResource(id = R.drawable.img_wellness_thumbnail_1796750600621),
                     contentDescription = stringResource(R.string.cd_wellness_thumbnail),
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    colorFilter = artworkTintColorFilter(tokens.accentPalette)
                 )
                 Box(
                     modifier = Modifier
@@ -356,27 +350,26 @@ private fun WellnessHeroCard(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    OledBlack.copy(alpha = 0.20f),
-                                    OledBlack.copy(alpha = 0.88f)
+                                    Color.Black.copy(alpha = 0.20f),
+                                    Color.Black.copy(alpha = 0.86f)
                                 )
                             )
                         )
                 )
 
-                // Status badge top-left
                 val statusLabel = when {
                     isOnBreak -> "COOLDOWN LOCK"
                     isMonitoringEnabled && isServiceConnected && monitoredCount > 0 -> "GUARD ACTIVE"
                     !isServiceConnected -> "SETUP NEEDED"
                     else -> "PAUSED"
                 }
-                val badgeBg = if (isOnBreak) TerracottaContainer else SageContainer
-                val badgeFg = if (isOnBreak) TerracottaAlert else SagePrimary
+                val badgeBg = if (isOnBreak) tokens.alertContainer else tokens.primaryContainer
+                val badgeFg = if (isOnBreak) tokens.alert else tokens.primary
 
                 Surface(
                     shape = CircleShape,
-                    color = badgeBg.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, ObsidianBorder),
+                    color = badgeBg.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, tokens.border),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(14.dp)
@@ -413,7 +406,7 @@ private fun WellnessHeroCard(
                     Text(
                         text = stringResource(R.string.app_tagline),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SageMist
+                        color = Color(0xFFD5DED8)
                     )
                 }
             }
@@ -425,11 +418,11 @@ private fun WellnessHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
                         text = if (isMonitoringEnabled) "Continuous Focus Guard" else "Guard Paused",
                         style = MaterialTheme.typography.titleMedium,
-                        color = WarmOffWhite
+                        color = tokens.textPrimary
                     )
                     Text(
                         text = if (isLocked) {
@@ -438,7 +431,7 @@ private fun WellnessHeroCard(
                             "Auto-exit after $sessionLimitMinutes min continuous use"
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSlateSage
+                        color = tokens.textSecondary
                     )
                 }
                 Switch(
@@ -449,11 +442,11 @@ private fun WellnessHeroCard(
                         .minimumInteractiveComponentSize()
                         .testTag("master_monitoring_switch"),
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = OledBlack,
-                        checkedTrackColor = SagePrimary,
-                        uncheckedThumbColor = MutedSlateSage,
-                        uncheckedTrackColor = ObsidianElevated,
-                        uncheckedBorderColor = ObsidianBorder
+                        checkedThumbColor = tokens.onPrimary,
+                        checkedTrackColor = tokens.primary,
+                        uncheckedThumbColor = tokens.textSecondary,
+                        uncheckedTrackColor = tokens.surfaceElevated,
+                        uncheckedBorderColor = tokens.border
                     )
                 )
             }
@@ -469,6 +462,7 @@ private fun ActiveBreakCooldownCard(
     reminderMessage: String,
     onOpenBreakScreen: () -> Unit
 ) {
+    val tokens = StillnessThemeTokens.colors
     val mins = remainingSeconds / 60
     val secs = remainingSeconds % 60
     val progress by animateFloatAsState(
@@ -479,8 +473,8 @@ private fun ActiveBreakCooldownCard(
 
     Card(
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = SageContainer),
-        border = BorderStroke(1.dp, SagePrimary.copy(alpha = 0.5f))
+        colors = CardDefaults.cardColors(containerColor = tokens.primaryContainer),
+        border = BorderStroke(1.dp, tokens.primary.copy(alpha = 0.5f))
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
@@ -492,20 +486,20 @@ private fun ActiveBreakCooldownCard(
                     Text(
                         text = "EYE-REST COOLDOWN",
                         style = MaterialTheme.typography.labelMedium,
-                        color = SagePrimary
+                        color = tokens.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = String.format("%02d:%02d", mins, secs),
                         style = MaterialTheme.typography.displayMedium,
-                        color = WarmOffWhite,
+                        color = tokens.textPrimary,
                         modifier = Modifier.testTag("dashboard_cooldown_timer")
                     )
                     if (appName.isNotBlank()) {
                         Text(
                             text = "$appName locked until timer ends",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = SageMist
+                            color = tokens.primarySoftText
                         )
                     }
                 }
@@ -517,21 +511,21 @@ private fun ActiveBreakCooldownCard(
                     CircularProgressIndicator(
                         progress = { 1f },
                         modifier = Modifier.fillMaxSize(),
-                        color = ObsidianBorder,
+                        color = tokens.border,
                         strokeWidth = 5.dp,
                         strokeCap = StrokeCap.Round
                     )
                     CircularProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxSize(),
-                        color = SagePrimary,
+                        color = tokens.primary,
                         strokeWidth = 5.dp,
                         strokeCap = StrokeCap.Round
                     )
                     Icon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = null,
-                        tint = SagePrimary,
+                        tint = tokens.primary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -541,7 +535,7 @@ private fun ActiveBreakCooldownCard(
             Text(
                 text = reminderMessage,
                 style = MaterialTheme.typography.bodyMedium,
-                color = SageMist
+                color = tokens.primarySoftText
             )
             Spacer(modifier = Modifier.height(14.dp))
             Button(
@@ -551,8 +545,8 @@ private fun ActiveBreakCooldownCard(
                     .height(48.dp)
                     .testTag("open_break_lock_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SagePrimary,
-                    contentColor = OledBlack
+                    containerColor = tokens.primary,
+                    contentColor = tokens.onPrimary
                 ),
                 shape = MaterialTheme.shapes.medium
             ) {
@@ -571,6 +565,7 @@ private fun ActiveFocusStatusCard(
     isGuardReady: Boolean,
     onCustomizeTimers: () -> Unit
 ) {
+    val tokens = StillnessThemeTokens.colors
     val remaining = (limitSeconds - elapsedSeconds).coerceAtLeast(0)
     val mins = remaining / 60
     val secs = remaining % 60
@@ -582,8 +577,8 @@ private fun ActiveFocusStatusCard(
 
     Card(
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(1.dp, ObsidianBorder)
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(1.dp, tokens.border)
     ) {
         Row(
             modifier = Modifier
@@ -596,13 +591,13 @@ private fun ActiveFocusStatusCard(
                 Text(
                     text = if (activeAppName != null) "ACTIVE SESSION • $activeAppName" else "SESSION LIMIT",
                     style = MaterialTheme.typography.labelMedium,
-                    color = SagePrimary
+                    color = tokens.primary
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = String.format("%02d:%02d", mins, secs),
                     style = MaterialTheme.typography.displayMedium,
-                    color = WarmOffWhite,
+                    color = tokens.textPrimary,
                     modifier = Modifier.testTag("dashboard_session_timer")
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -613,7 +608,7 @@ private fun ActiveFocusStatusCard(
                         else -> "Complete setup & pick apps to start guarding"
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MutedSlateSage
+                    color = tokens.textSecondary
                 )
             }
 
@@ -629,21 +624,21 @@ private fun ActiveFocusStatusCard(
                 CircularProgressIndicator(
                     progress = { 1f },
                     modifier = Modifier.fillMaxSize(),
-                    color = ObsidianBorder,
+                    color = tokens.border,
                     strokeWidth = 5.dp,
                     strokeCap = StrokeCap.Round
                 )
                 CircularProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxSize(),
-                    color = SagePrimary,
+                    color = tokens.primary,
                     strokeWidth = 5.dp,
                     strokeCap = StrokeCap.Round
                 )
                 Icon(
                     imageVector = Icons.Filled.Timer,
                     contentDescription = "Customize break timers",
-                    tint = SageMist,
+                    tint = tokens.primarySoftText,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -662,22 +657,23 @@ private fun PermissionChecklistCard(
     onOpenUsageStats: () -> Unit,
     onRequestNotifications: () -> Unit
 ) {
+    val tokens = StillnessThemeTokens.colors
     Card(
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = ObsidianElevated),
-        border = BorderStroke(1.dp, TerracottaAlert.copy(alpha = 0.45f))
+        colors = CardDefaults.cardColors(containerColor = tokens.surfaceElevated),
+        border = BorderStroke(1.dp, tokens.alert.copy(alpha = 0.45f))
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
                 text = "Required Android Guard Permissions",
                 style = MaterialTheme.typography.titleMedium,
-                color = WarmOffWhite
+                color = tokens.textPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Enable these local permissions so Stillness can detect watched apps, return you to Home, and show the break lock overlay.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MutedSlateSage
+                color = tokens.textSecondary
             )
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -689,7 +685,7 @@ private fun PermissionChecklistCard(
                 onClick = onOpenAccessibility,
                 testTag = "perm_accessibility_row"
             )
-            HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
             PermissionRow(
                 icon = Icons.Outlined.Layers,
                 title = "Display Over Other Apps",
@@ -698,7 +694,7 @@ private fun PermissionChecklistCard(
                 onClick = onOpenOverlay,
                 testTag = "perm_overlay_row"
             )
-            HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
             PermissionRow(
                 icon = Icons.Filled.Notifications,
                 title = "Break Reminder Notifications",
@@ -707,7 +703,7 @@ private fun PermissionChecklistCard(
                 onClick = onRequestNotifications,
                 testTag = "perm_notifications_row"
             )
-            HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
             PermissionRow(
                 icon = Icons.Outlined.QueryStats,
                 title = "Usage Access (Recommended)",
@@ -729,6 +725,7 @@ private fun PermissionRow(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val tokens = StillnessThemeTokens.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -743,19 +740,19 @@ private fun PermissionRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (granted) SagePrimary else TerracottaAlert,
+            tint = if (granted) tokens.primary else tokens.alert,
             modifier = Modifier.size(22.dp)
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = WarmOffWhite
+                color = tokens.textPrimary
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MutedSlateSage,
+                color = tokens.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -764,14 +761,14 @@ private fun PermissionRow(
             Icon(
                 imageVector = Icons.Filled.CheckCircle,
                 contentDescription = "Enabled",
-                tint = SagePrimary,
+                tint = tokens.primary,
                 modifier = Modifier.size(22.dp)
             )
         } else {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = "Grant permission",
-                tint = TerracottaAlert,
+                tint = tokens.alert,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -784,11 +781,12 @@ private fun MetricCard(
     value: String,
     modifier: Modifier = Modifier
 ) {
+    val tokens = StillnessThemeTokens.colors
     Card(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(1.dp, ObsidianBorder)
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(1.dp, tokens.border)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
@@ -797,12 +795,12 @@ private fun MetricCard(
             Text(
                 text = value,
                 style = MaterialTheme.typography.headlineMedium,
-                color = SagePrimary
+                color = tokens.primary
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MutedSlateSage,
+                color = tokens.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -812,6 +810,7 @@ private fun MetricCard(
 
 @Composable
 private fun BreakHistoryRow(entry: BreakHistoryEntity) {
+    val tokens = StillnessThemeTokens.colors
     val formatter = SimpleDateFormat("MMM d • h:mm a", Locale.getDefault())
     val timeText = formatter.format(Date(entry.triggeredAtTimestamp))
     val usageMins = (entry.usageDurationSeconds / 60).coerceAtLeast(1)
@@ -819,8 +818,8 @@ private fun BreakHistoryRow(entry: BreakHistoryEntity) {
 
     Card(
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(1.dp, ObsidianBorder)
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(1.dp, tokens.border)
     ) {
         Row(
             modifier = Modifier
@@ -833,26 +832,26 @@ private fun BreakHistoryRow(entry: BreakHistoryEntity) {
                 Text(
                     text = entry.appName,
                     style = MaterialTheme.typography.titleMedium,
-                    color = WarmOffWhite,
+                    color = tokens.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = timeText,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SubtleDimText
+                    color = tokens.textDim
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = ObsidianElevated,
-                border = BorderStroke(1.dp, ObsidianBorder)
+                color = tokens.surfaceElevated,
+                border = BorderStroke(1.dp, tokens.border)
             ) {
                 Text(
                     text = "${usageMins}m -> ${breakMins}m break",
                     style = MaterialTheme.typography.labelMedium,
-                    color = SageMist,
+                    color = tokens.primarySoftText,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
