@@ -1,11 +1,13 @@
 package com.example.data.repository
 
-import android.graphics.drawable.Drawable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
 
+@Immutable
 data class InstalledAppInfo(
     val packageName: String,
     val appName: String,
-    val icon: Drawable?,
+    val iconBitmap: ImageBitmap?,
     val isMonitored: Boolean,
     val dailyOpenCount: Int = 0
 )

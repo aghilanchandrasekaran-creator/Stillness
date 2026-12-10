@@ -1,5 +1,8 @@
 package com.example.domain
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class LiveMonitorState(
     val isServiceConnected: Boolean = false,
     val isMonitoringEnabled: Boolean = true,

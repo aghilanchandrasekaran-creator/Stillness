@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.QueryStats
@@ -83,7 +82,6 @@ fun DashboardScreen(
     onToggleMonitoring: (Boolean) -> Unit,
     onNavigateToApps: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -112,7 +110,7 @@ fun DashboardScreen(
             item {
                 WellnessHeroCard(
                     isMonitoringEnabled = settings.isMonitoringEnabled,
-                    isServiceConnected = perms.accessibilityEnabled,
+                    isServiceConnected = perms.usageStatsEnabled,
                     isOnBreak = live.isOnBreak,
                     monitoredCount = state.monitoredApps.size,
                     sessionLimitMinutes = settings.sessionLimitMinutes,
@@ -137,7 +135,7 @@ fun DashboardScreen(
                         elapsedSeconds = live.elapsedSeconds,
                         limitSeconds = live.sessionLimitSeconds,
                         breakMinutes = settings.breakDurationMinutes,
-                        isGuardReady = perms.accessibilityEnabled && settings.isMonitoringEnabled && state.monitoredApps.isNotEmpty(),
+                        isGuardReady = perms.usageStatsEnabled && settings.isMonitoringEnabled && state.monitoredApps.isNotEmpty(),
                         onCustomizeTimers = onNavigateToSettings
                     )
                 }
@@ -145,15 +143,13 @@ fun DashboardScreen(
 
             // 3. Guided Permissions Setup Card (shown prominently if any core permission is missing)
             item {
-                AnimatedVisibility(visible = !perms.allCoreGranted || !perms.usageStatsEnabled) {
+                AnimatedVisibility(visible = !perms.allCoreGranted) {
                     PermissionChecklistCard(
-                        accessibilityGranted = perms.accessibilityEnabled,
-                        overlayGranted = perms.overlayEnabled,
                         usageStatsGranted = perms.usageStatsEnabled,
+                        overlayGranted = perms.overlayEnabled,
                         notificationsGranted = perms.notificationsEnabled,
-                        onOpenAccessibility = onOpenAccessibilitySettings,
-                        onOpenOverlay = onOpenOverlaySettings,
                         onOpenUsageStats = onOpenUsageSettings,
+                        onOpenOverlay = onOpenOverlaySettings,
                         onRequestNotifications = onRequestNotificationPermission
                     )
                 }
@@ -648,13 +644,11 @@ private fun ActiveFocusStatusCard(
 
 @Composable
 private fun PermissionChecklistCard(
-    accessibilityGranted: Boolean,
-    overlayGranted: Boolean,
     usageStatsGranted: Boolean,
+    overlayGranted: Boolean,
     notificationsGranted: Boolean,
-    onOpenAccessibility: () -> Unit,
-    onOpenOverlay: () -> Unit,
     onOpenUsageStats: () -> Unit,
+    onOpenOverlay: () -> Unit,
     onRequestNotifications: () -> Unit
 ) {
     val tokens = StillnessThemeTokens.colors
@@ -671,25 +665,25 @@ private fun PermissionChecklistCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Enable these local permissions so Stillness can detect watched apps, return you to Home, and show the break lock overlay.",
+                text = "Enable these local permissions so Stillness can detect watched apps via Usage Access, return you to Home, and show the break lock screen.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = tokens.textSecondary
             )
             Spacer(modifier = Modifier.height(14.dp))
 
             PermissionRow(
-                icon = Icons.Outlined.AccessibilityNew,
-                title = "Focus Accessibility Service",
-                subtitle = "Detects watched apps & returns to Home at limit",
-                granted = accessibilityGranted,
-                onClick = onOpenAccessibility,
-                testTag = "perm_accessibility_row"
+                icon = Icons.Outlined.QueryStats,
+                title = "Usage Access",
+                subtitle = "Detects continuous time in watched apps without Accessibility",
+                granted = usageStatsGranted,
+                onClick = onOpenUsageStats,
+                testTag = "perm_usage_row"
             )
             HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
             PermissionRow(
                 icon = Icons.Outlined.Layers,
                 title = "Display Over Other Apps",
-                subtitle = "Shows strict unskippable break lock overlay",
+                subtitle = "Returns to Home & shows strict unskippable break lock",
                 granted = overlayGranted,
                 onClick = onOpenOverlay,
                 testTag = "perm_overlay_row"
@@ -702,15 +696,6 @@ private fun PermissionChecklistCard(
                 granted = notificationsGranted,
                 onClick = onRequestNotifications,
                 testTag = "perm_notifications_row"
-            )
-            HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
-            PermissionRow(
-                icon = Icons.Outlined.QueryStats,
-                title = "Usage Access (Recommended)",
-                subtitle = "Helps verify app usage sessions accurately",
-                granted = usageStatsGranted,
-                onClick = onOpenUsageStats,
-                testTag = "perm_usage_row"
             )
         }
     }

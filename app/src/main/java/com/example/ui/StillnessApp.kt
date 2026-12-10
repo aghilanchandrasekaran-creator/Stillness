@@ -114,8 +114,6 @@ fun StillnessApp(viewModel: WellnessViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val analyticsSummary by viewModel.analyticsSummary.collectAsStateWithLifecycle()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -244,12 +242,12 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(StillnessRoutes.ROUTE_DASHBOARD) {
+                        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                         DashboardScreen(
                             state = uiState,
                             onToggleMonitoring = viewModel::setMonitoringEnabled,
                             onNavigateToApps = { navigateToTab(StillnessRoutes.ROUTE_APPS) },
                             onNavigateToSettings = { navigateToTab(StillnessRoutes.ROUTE_SETTINGS) },
-                            onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
                             onOpenOverlaySettings = { openOverlaySettings(context) },
                             onOpenUsageSettings = { openUsageAccessSettings(context) },
                             onRequestNotificationPermission = {
@@ -268,6 +266,7 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                     }
 
                     composable(StillnessRoutes.ROUTE_APPS) {
+                        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                         AppsPickerScreen(
                             state = uiState,
                             onSearchQueryChange = viewModel::onSearchQueryChange,
@@ -277,6 +276,8 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                     }
 
                     composable(StillnessRoutes.ROUTE_ANALYTICS) {
+                        val analyticsSummary by viewModel.analyticsSummary.collectAsStateWithLifecycle()
+                        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                         AnalyticsScreen(
                             summary = analyticsSummary,
                             sessionLimitMinutes = uiState.settings.sessionLimitMinutes,
@@ -286,6 +287,7 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                     }
 
                     composable(StillnessRoutes.ROUTE_SETTINGS) {
+                        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                         SettingsScreen(
                             state = uiState,
                             onUpdateThemeMode = viewModel::updateThemeMode,
@@ -310,13 +312,6 @@ fun StillnessApp(viewModel: WellnessViewModel) {
             }
         }
     }
-}
-
-private fun openAccessibilitySettings(context: Context) {
-    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(intent) }
 }
 
 private fun openOverlaySettings(context: Context) {

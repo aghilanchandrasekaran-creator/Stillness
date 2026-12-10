@@ -2,8 +2,8 @@
     <string name="app_name">Stillness</string>
     <string name="app_tagline">Quiet your screen, rest your eyes.</string>
 
-    <string name="accessibility_service_label">Stillness Focus Guard</string>
-    <string name="accessibility_service_description">Detects when a manually selected app stays open past your continuous session limit, returns you to the Home screen, and displays your eye-rest break cooldown overlay. All data stays strictly on your device.</string>
+    <string name="focus_guard_service_title">Stillness Focus Guard active</string>
+    <string name="focus_guard_service_text">Monitoring selected apps privately on-device via Usage Access.</string>
 
     <string name="nav_dashboard">Focus</string>
     <string name="nav_apps">Apps</string>

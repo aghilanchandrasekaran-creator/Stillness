@@ -1,5 +1,7 @@
 package com.example.data.preferences
 
+import androidx.compose.runtime.Immutable
+
 enum class AppThemeMode(val label: String) {
     DARK("Dark"),
     LIGHT("Light"),
@@ -24,6 +26,7 @@ enum class AppAccentPalette(val label: String) {
     }
 }
 
+@Immutable
 data class WellnessSettings(
     val sessionLimitMinutes: Int = 15,
     val breakDurationMinutes: Int = 5,

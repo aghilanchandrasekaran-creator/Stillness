@@ -45,16 +45,21 @@ class BreakOverlayController(private val context: Context) {
         reminderMessage: String,
         showEyeCareTips: Boolean,
         themeMode: AppThemeMode = AppThemeMode.DARK,
-        accentPalette: AppAccentPalette = AppAccentPalette.SAGE
+        accentPalette: AppAccentPalette = AppAccentPalette.SAGE,
+        onOverlayReady: (() -> Unit)? = null
     ) {
         mainHandler.post {
-            if (!Settings.canDrawOverlays(context)) return@post
+            if (!Settings.canDrawOverlays(context)) {
+                onOverlayReady?.invoke()
+                return@post
+            }
             if (overlayView == null) {
                 createAndAttachOverlay(themeMode, accentPalette)
             } else {
                 applyStyle(themeMode, accentPalette)
             }
             bindContent(appName, remainingSeconds, reminderMessage, showEyeCareTips)
+            onOverlayReady?.invoke()
         }
     }
 
@@ -82,10 +87,14 @@ class BreakOverlayController(private val context: Context) {
         reminderMessage: String,
         showEyeCareTips: Boolean,
         themeMode: AppThemeMode = AppThemeMode.DARK,
-        accentPalette: AppAccentPalette = AppAccentPalette.SAGE
+        accentPalette: AppAccentPalette = AppAccentPalette.SAGE,
+        onOverlayReady: (() -> Unit)? = null
     ) {
         mainHandler.post {
-            if (!Settings.canDrawOverlays(context)) return@post
+            if (!Settings.canDrawOverlays(context)) {
+                onOverlayReady?.invoke()
+                return@post
+            }
             if (overlayView == null) {
                 createAndAttachOverlay(themeMode, accentPalette)
             } else {
@@ -100,6 +109,7 @@ class BreakOverlayController(private val context: Context) {
                 ""
             }
             messageTextView?.text = "$reminderMessage$tipSuffix"
+            onOverlayReady?.invoke()
         }
     }
 

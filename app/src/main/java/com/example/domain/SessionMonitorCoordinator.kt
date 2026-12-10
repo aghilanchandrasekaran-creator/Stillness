@@ -111,9 +111,14 @@ class SessionMonitorCoordinator(
     fun onForegroundPackageChanged(packageName: String) {
         if (packageName == "com.android.systemui") return
 
-        currentForegroundPackage = packageName
         val settings = currentSettings
         val monitored = monitoredAppsMap[packageName]
+        // Only retain monitored package names in memory; discard unmonitored/payment apps
+        currentForegroundPackage = monitored?.packageName
+
+        if (monitored == null && packageName != context.packageName) {
+            overlayController.dismissOverlay()
+        }
 
         // Check active strict break cooldown first
         val now = System.currentTimeMillis()
@@ -378,10 +383,8 @@ class SessionMonitorCoordinator(
         totalSeconds: Int,
         settings: WellnessSettings
     ) {
-        // 1. Exit the monitored app back to Home
-        serviceBridge?.performHomeReturn()
-
-        // 2. Show non-dismissible system overlay if permission is granted
+        // Show break overlay first (satisfying Android 14/15 visible window check if granted),
+        // then return watched app to Home and launch BreakLockActivity.
         overlayController.showBreakOverlay(
             appName = appName,
             remainingSeconds = remainingSeconds,
@@ -389,18 +392,12 @@ class SessionMonitorCoordinator(
             reminderMessage = settings.reminderMessage,
             showEyeCareTips = settings.showEyeCareTips,
             themeMode = settings.themeMode,
-            accentPalette = settings.accentPalette
+            accentPalette = settings.accentPalette,
+            onOverlayReady = {
+                serviceBridge?.performHomeReturn()
+                launchBreakLockActivity()
+            }
         )
-
-        // 3. Also bring up full-screen BreakLockActivity for distraction-free OLED lock experience
-        val intent = Intent(context, BreakLockActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
-        }
-        runCatching { context.startActivity(intent) }
     }
 
     private fun enforceDailyOpenLimitLock(
@@ -415,7 +412,6 @@ class SessionMonitorCoordinator(
         dailyLimitMaxCount = maxOpens
         publishSnapshot()
 
-        serviceBridge?.performHomeReturn()
         notificationHelper.sendDailyLimitNotification(
             appName = appName,
             usedOpens = usedOpens,
@@ -431,8 +427,15 @@ class SessionMonitorCoordinator(
             reminderMessage = settings.reminderMessage,
             showEyeCareTips = settings.showEyeCareTips,
             themeMode = settings.themeMode,
-            accentPalette = settings.accentPalette
+            accentPalette = settings.accentPalette,
+            onOverlayReady = {
+                serviceBridge?.performHomeReturn()
+                launchBreakLockActivity()
+            }
         )
+    }
+
+    private fun launchBreakLockActivity() {
         val intent = Intent(context, BreakLockActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or

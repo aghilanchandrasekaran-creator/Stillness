@@ -1,5 +1,8 @@
 package com.example.domain
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class DailyBucketPoint(
     val index: Int,
     val label: String,
@@ -8,6 +11,7 @@ data class DailyBucketPoint(
     val sessionsCount: Int
 )
 
+@Immutable
 data class WeeklyDayPoint(
     val dateKey: String,
     val dayLabel: String,
@@ -16,6 +20,7 @@ data class WeeklyDayPoint(
     val blockedCount: Int
 )
 
+@Immutable
 data class BlockedAppWeeklyAverage(
     val packageName: String,
     val appName: String,
@@ -25,6 +30,7 @@ data class BlockedAppWeeklyAverage(
     val sessionCount: Int
 )
 
+@Immutable
 data class AnalyticsSummary(
     val todayTotalMinutes: Float = 0f,
     val todayBuckets: List<DailyBucketPoint> = emptyList(),

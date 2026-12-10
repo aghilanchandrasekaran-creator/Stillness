@@ -28,8 +28,10 @@ class MainActivity : ComponentActivity() {
             val wellnessViewModel: WellnessViewModel = viewModel(
                 factory = WellnessViewModel.Factory(app)
             )
-            val uiState by wellnessViewModel.uiState.collectAsStateWithLifecycle()
-            val dark = isThemeDark(uiState.settings.themeMode)
+            val themeConfig by wellnessViewModel.themeConfig.collectAsStateWithLifecycle()
+            val themeMode = themeConfig.first
+            val accentPalette = themeConfig.second
+            val dark = isThemeDark(themeMode)
 
             LaunchedEffect(dark) {
                 enableEdgeToEdge(
@@ -47,8 +49,8 @@ class MainActivity : ComponentActivity() {
             }
 
             StillnessTheme(
-                themeMode = uiState.settings.themeMode,
-                accentPalette = uiState.settings.accentPalette
+                themeMode = themeMode,
+                accentPalette = accentPalette
             ) {
                 StillnessApp(viewModel = wellnessViewModel)
             }

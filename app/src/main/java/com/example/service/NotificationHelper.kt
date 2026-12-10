@@ -26,6 +26,7 @@ class NotificationHelper(private val context: Context) {
         const val CHANNEL_BREAK_ID = "stillness_break_channel"
         const val MONITOR_NOTIFICATION_ID = 4001
         const val BREAK_NOTIFICATION_ID = 4002
+        const val SERVICE_NOTIFICATION_ID = 4003
     }
 
     init {
@@ -65,6 +66,26 @@ class NotificationHelper(private val context: Context) {
             manager.createNotificationChannel(monitorChannel)
             manager.createNotificationChannel(breakChannel)
         }
+    }
+
+    fun buildForegroundGuardNotification(): android.app.Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            3,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return NotificationCompat.Builder(context, CHANNEL_MONITOR_ID)
+            .setSmallIcon(R.drawable.ic_stat_stillness)
+            .setContentTitle(context.getString(R.string.focus_guard_service_title))
+            .setContentText(context.getString(R.string.focus_guard_service_text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(openAppIntent)
+            .build()
     }
 
     fun updateLiveTimerNotification(appName: String, elapsedSeconds: Int, limitSeconds: Int) {

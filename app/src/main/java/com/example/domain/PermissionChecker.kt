@@ -2,46 +2,31 @@ package com.example.domain
 
 import android.Manifest
 import android.app.AppOpsManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
-import com.example.service.FocusAccessibilityService
 
+@Immutable
 data class PermissionStatus(
-    val accessibilityEnabled: Boolean = false,
-    val overlayEnabled: Boolean = false,
     val usageStatsEnabled: Boolean = false,
+    val overlayEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true
 ) {
     val allCoreGranted: Boolean
-        get() = accessibilityEnabled && overlayEnabled && notificationsEnabled
+        get() = usageStatsEnabled && overlayEnabled && notificationsEnabled
 }
 
 object PermissionChecker {
     fun checkAll(context: Context): PermissionStatus {
         return PermissionStatus(
-            accessibilityEnabled = isAccessibilityServiceEnabled(context),
-            overlayEnabled = Settings.canDrawOverlays(context),
             usageStatsEnabled = isUsageStatsGranted(context),
+            overlayEnabled = Settings.canDrawOverlays(context),
             notificationsEnabled = isNotificationsGranted(context)
         )
-    }
-
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        val expectedComponent = ComponentName(context, FocusAccessibilityService::class.java)
-        val enabledServices = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-
-        val colonSplitter = enabledServices.split(':')
-        return colonSplitter.any { componentString ->
-            ComponentName.unflattenFromString(componentString) == expectedComponent
-        }
     }
 
     fun isUsageStatsGranted(context: Context): Boolean {

@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.StillnessApplication
 import com.example.data.local.BreakHistoryEntity
 import com.example.data.local.MonitoredAppEntity
+import com.example.data.preferences.AppAccentPalette
+import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.WellnessSettings
 import com.example.data.preferences.WellnessSettingsRepository
 import com.example.data.repository.InstalledAppInfo
@@ -17,22 +20,29 @@ import com.example.domain.LiveMonitorState
 import com.example.domain.PermissionChecker
 import com.example.domain.PermissionStatus
 import com.example.domain.SessionMonitorCoordinator
+import com.example.service.FocusMonitorService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@Immutable
 data class WellnessUiState(
     val settings: WellnessSettings = WellnessSettings(),
     val liveState: LiveMonitorState = LiveMonitorState(),
     val monitoredApps: List<MonitoredAppEntity> = emptyList(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
+    val filteredInstalledApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = true,
     val searchQuery: String = "",
     val showOnlySelected: Boolean = false,
@@ -42,36 +52,6 @@ data class WellnessUiState(
 ) {
     val isSettingsLocked: Boolean
         get() = liveState.isOnBreak && settings.lockSettingsDuringBreak
-
-    val filteredInstalledApps: List<InstalledAppInfo>
-        get() {
-            val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-                .format(java.util.Date())
-            val enabledMap = monitoredApps
-                .filter { it.isEnabled }
-                .associateBy { it.packageName }
-            val query = searchQuery.trim().lowercase()
-            return installedApps
-                .map { app ->
-                    val entity = enabledMap[app.packageName]
-                    val opensToday = if (entity != null && entity.lastOpenCountDate == today) {
-                        entity.dailyOpenCount
-                    } else {
-                        0
-                    }
-                    app.copy(
-                        isMonitored = entity != null,
-                        dailyOpenCount = opensToday
-                    )
-                }
-                .filter { app ->
-                    val matchesFilter = !showOnlySelected || app.isMonitored
-                    val matchesQuery = query.isEmpty() ||
-                        app.appName.lowercase().contains(query) ||
-                        app.packageName.lowercase().contains(query)
-                    matchesFilter && matchesQuery
-                }
-        }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -89,11 +69,58 @@ class WellnessViewModel(
     private val permissionStatusFlow = MutableStateFlow(PermissionChecker.checkAll(application))
     private val analyticsRefreshFlow = MutableStateFlow(0L)
 
+    val themeConfig: StateFlow<Pair<AppThemeMode, AppAccentPalette>> = settingsRepository.settingsFlow
+        .map { it.themeMode to it.accentPalette }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = AppThemeMode.DARK to AppAccentPalette.SAGE
+        )
+
+    private val filteredAppsFlow = combine(
+        installedAppsFlow,
+        wellnessRepository.observeEnabledApps(),
+        searchQueryFlow,
+        showOnlySelectedFlow
+    ) { installed, monitored, rawQuery, onlySelected ->
+        val today = wellnessRepository.todayDateString()
+        val enabledMap = monitored
+            .filter { it.isEnabled }
+            .associateBy { it.packageName }
+        val query = rawQuery.trim().lowercase()
+        installed
+            .map { app ->
+                val entity = enabledMap[app.packageName]
+                val opensToday = if (entity != null && entity.lastOpenCountDate == today) {
+                    entity.dailyOpenCount
+                } else {
+                    0
+                }
+                if (app.isMonitored == (entity != null) && app.dailyOpenCount == opensToday) {
+                    app
+                } else {
+                    app.copy(
+                        isMonitored = entity != null,
+                        dailyOpenCount = opensToday
+                    )
+                }
+            }
+            .filter { app ->
+                val matchesFilter = !onlySelected || app.isMonitored
+                val matchesQuery = query.isEmpty() ||
+                    app.appName.lowercase().contains(query) ||
+                    app.packageName.lowercase().contains(query)
+                matchesFilter && matchesQuery
+            }
+    }.flowOn(Dispatchers.Default)
+
     val uiState: StateFlow<WellnessUiState> = combine(
         settingsRepository.settingsFlow,
         coordinator.liveState,
         wellnessRepository.observeEnabledApps(),
         installedAppsFlow,
+        filteredAppsFlow,
         isLoadingAppsFlow,
         searchQueryFlow,
         showOnlySelectedFlow,
@@ -107,12 +134,13 @@ class WellnessViewModel(
             liveState = values[1] as LiveMonitorState,
             monitoredApps = values[2] as List<MonitoredAppEntity>,
             installedApps = values[3] as List<InstalledAppInfo>,
-            isLoadingApps = values[4] as Boolean,
-            searchQuery = values[5] as String,
-            showOnlySelected = values[6] as Boolean,
-            todayBreaks = values[7] as List<BreakHistoryEntity>,
-            recentBreaks = values[8] as List<BreakHistoryEntity>,
-            permissionStatus = values[9] as PermissionStatus
+            filteredInstalledApps = values[4] as List<InstalledAppInfo>,
+            isLoadingApps = values[5] as Boolean,
+            searchQuery = values[6] as String,
+            showOnlySelected = values[7] as Boolean,
+            todayBreaks = values[8] as List<BreakHistoryEntity>,
+            recentBreaks = values[9] as List<BreakHistoryEntity>,
+            permissionStatus = values[10] as PermissionStatus
         )
     }.stateIn(
         scope = viewModelScope,
@@ -163,14 +191,19 @@ class WellnessViewModel(
     init {
         refreshInstalledApps()
         viewModelScope.launch {
-            val savedPalette = settingsRepository.settingsFlow.first().accentPalette
-            com.example.domain.LauncherIconManager.scheduleIfOutOfSync(getApplication(), savedPalette)
+            val savedSettings = settingsRepository.settingsFlow.first()
+            com.example.domain.LauncherIconManager.scheduleIfOutOfSync(getApplication(), savedSettings.accentPalette)
+            FocusMonitorService.syncState(getApplication(), savedSettings.isMonitoringEnabled)
         }
     }
 
     fun refreshPermissions() {
         permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
         analyticsRefreshFlow.value += 1L
+        viewModelScope.launch {
+            val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
+            FocusMonitorService.syncState(getApplication(), isMonitoring)
+        }
     }
 
     fun refreshAnalytics() {
@@ -179,9 +212,17 @@ class WellnessViewModel(
 
     fun refreshInstalledApps() {
         viewModelScope.launch {
-            isLoadingAppsFlow.value = true
+            if (installedAppsFlow.value.isEmpty()) {
+                isLoadingAppsFlow.value = true
+            }
             val enabled = uiState.value.monitoredApps.map { it.packageName }.toSet()
-            installedAppsFlow.value = wellnessRepository.loadLaunchableApps(enabled)
+            val updated = wellnessRepository.loadLaunchableApps(enabled)
+            val current = installedAppsFlow.value
+            val packageListChanged = current.size != updated.size ||
+                current.indices.any { idx -> current[idx].packageName != updated[idx].packageName }
+            if (packageListChanged || current.isEmpty()) {
+                installedAppsFlow.value = updated
+            }
             isLoadingAppsFlow.value = false
         }
     }
@@ -208,6 +249,10 @@ class WellnessViewModel(
                 appName = app.appName,
                 enabled = !currentlyEnabled
             )
+            if (!currentlyEnabled) {
+                val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
+                FocusMonitorService.syncState(getApplication(), isMonitoring)
+            }
         }
     }
 
@@ -215,6 +260,7 @@ class WellnessViewModel(
         if (!enabled && uiState.value.isSettingsLocked) return
         viewModelScope.launch {
             settingsRepository.setMonitoringEnabled(enabled)
+            FocusMonitorService.syncState(getApplication(), enabled)
         }
     }
 

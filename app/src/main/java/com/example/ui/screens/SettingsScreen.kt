@@ -63,6 +63,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,6 +85,11 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StillnessThemeTokens
 import com.example.ui.theme.accentPreviewSwatch
 import kotlin.math.roundToInt
+
+private val SESSION_LIMIT_PRESETS = listOf(5, 10, 15, 20, 30, 45, 60)
+private val BREAK_DURATION_PRESETS = listOf(1, 3, 5, 10, 15)
+private val GRACE_RESET_PRESETS = listOf(15, 30, 60, 120)
+private val DAILY_OPEN_PRESETS = listOf(1, 2, 3, 5, 8, 10)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -156,7 +162,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "settings_header") {
                 Column {
                     Text(
                         text = "Settings",
@@ -173,7 +179,7 @@ fun SettingsScreen(
             }
 
             if (locked) {
-                item {
+                item(key = "settings_locked_banner") {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = tokens.alertContainer,
@@ -202,7 +208,7 @@ fun SettingsScreen(
             }
 
             // 0. Minimalist Theme & Accent Customization
-            item {
+            item(key = "settings_appearance") {
                 AppearanceSettingsCard(
                     selectedThemeMode = settings.themeMode,
                     selectedAccent = settings.accentPalette,
@@ -212,7 +218,17 @@ fun SettingsScreen(
             }
 
             // 1. Continuous Usage Limit
-            item {
+            item(key = "settings_session_limit") {
+                var isDraggingSession by remember { mutableStateOf(false) }
+                var sliderSessionLimit by remember(settings.sessionLimitMinutes) {
+                    mutableFloatStateOf(settings.sessionLimitMinutes.toFloat().coerceIn(1f, 90f))
+                }
+                val displayedSessionMinutes = if (isDraggingSession) {
+                    sliderSessionLimit.roundToInt()
+                } else {
+                    settings.sessionLimitMinutes
+                }
+
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -244,7 +260,7 @@ fun SettingsScreen(
                                 )
                             }
                             Text(
-                                text = "${settings.sessionLimitMinutes} min",
+                                text = "$displayedSessionMinutes min",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = tokens.primary,
                                 maxLines = 1,
@@ -264,12 +280,13 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(5, 10, 15, 20, 30, 45, 60).forEach { preset ->
+                            SESSION_LIMIT_PRESETS.forEach { preset ->
                                 PresetChip(
                                     label = "${preset}m",
-                                    selected = settings.sessionLimitMinutes == preset,
+                                    selected = displayedSessionMinutes == preset,
                                     enabled = !locked,
                                     onClick = {
+                                        isDraggingSession = false
                                         focusManager.clearFocus()
                                         onUpdateSessionLimit(preset)
                                     },
@@ -285,10 +302,20 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Slider(
-                                value = settings.sessionLimitMinutes.toFloat().coerceIn(1f, 90f),
+                                value = if (isDraggingSession) {
+                                    sliderSessionLimit
+                                } else {
+                                    settings.sessionLimitMinutes.toFloat().coerceIn(1f, 90f)
+                                },
                                 onValueChange = {
-                                    focusManager.clearFocus()
-                                    onUpdateSessionLimit(it.roundToInt())
+                                    if (!isDraggingSession) focusManager.clearFocus()
+                                    isDraggingSession = true
+                                    sliderSessionLimit = it
+                                },
+                                onValueChangeFinished = {
+                                    val committed = sliderSessionLimit.roundToInt()
+                                    isDraggingSession = false
+                                    onUpdateSessionLimit(committed)
                                 },
                                 valueRange = 1f..90f,
                                 enabled = !locked,
@@ -300,11 +327,14 @@ fun SettingsScreen(
                                 )
                             )
                             MinuteNumberBox(
-                                value = settings.sessionLimitMinutes,
+                                value = displayedSessionMinutes,
                                 min = 1,
                                 max = 480,
                                 enabled = !locked,
-                                onValueCommit = onUpdateSessionLimit,
+                                onValueCommit = {
+                                    isDraggingSession = false
+                                    onUpdateSessionLimit(it)
+                                },
                                 testTag = "session_limit_input"
                             )
                         }
@@ -313,7 +343,17 @@ fun SettingsScreen(
             }
 
             // 2. Break Cooldown Duration
-            item {
+            item(key = "settings_break_duration") {
+                var isDraggingBreak by remember { mutableStateOf(false) }
+                var sliderBreakMinutes by remember(settings.breakDurationMinutes) {
+                    mutableFloatStateOf(settings.breakDurationMinutes.toFloat().coerceIn(1f, 30f))
+                }
+                val displayedBreakMinutes = if (isDraggingBreak) {
+                    sliderBreakMinutes.roundToInt()
+                } else {
+                    settings.breakDurationMinutes
+                }
+
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -334,7 +374,7 @@ fun SettingsScreen(
                                     .padding(end = 12.dp)
                             )
                             Text(
-                                text = "${settings.breakDurationMinutes} min",
+                                text = "$displayedBreakMinutes min",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = tokens.primary,
                                 maxLines = 1,
@@ -354,12 +394,13 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(1, 3, 5, 10, 15).forEach { preset ->
+                            BREAK_DURATION_PRESETS.forEach { preset ->
                                 PresetChip(
                                     label = "${preset}m",
-                                    selected = settings.breakDurationMinutes == preset,
+                                    selected = displayedBreakMinutes == preset,
                                     enabled = !locked,
                                     onClick = {
+                                        isDraggingBreak = false
                                         focusManager.clearFocus()
                                         onUpdateBreakDuration(preset)
                                     },
@@ -375,10 +416,20 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Slider(
-                                value = settings.breakDurationMinutes.toFloat().coerceIn(1f, 30f),
+                                value = if (isDraggingBreak) {
+                                    sliderBreakMinutes
+                                } else {
+                                    settings.breakDurationMinutes.toFloat().coerceIn(1f, 30f)
+                                },
                                 onValueChange = {
-                                    focusManager.clearFocus()
-                                    onUpdateBreakDuration(it.roundToInt())
+                                    if (!isDraggingBreak) focusManager.clearFocus()
+                                    isDraggingBreak = true
+                                    sliderBreakMinutes = it
+                                },
+                                onValueChangeFinished = {
+                                    val committed = sliderBreakMinutes.roundToInt()
+                                    isDraggingBreak = false
+                                    onUpdateBreakDuration(committed)
                                 },
                                 valueRange = 1f..30f,
                                 enabled = !locked,
@@ -390,11 +441,14 @@ fun SettingsScreen(
                                 )
                             )
                             MinuteNumberBox(
-                                value = settings.breakDurationMinutes,
+                                value = displayedBreakMinutes,
                                 min = 1,
                                 max = 180,
                                 enabled = !locked,
-                                onValueCommit = onUpdateBreakDuration,
+                                onValueCommit = {
+                                    isDraggingBreak = false
+                                    onUpdateBreakDuration(it)
+                                },
                                 testTag = "break_duration_input"
                             )
                         }
@@ -403,7 +457,7 @@ fun SettingsScreen(
             }
 
             // 3. Grace Reset Window
-            item {
+            item(key = "settings_grace_reset") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -442,7 +496,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(15, 30, 60, 120).forEach { preset ->
+                            GRACE_RESET_PRESETS.forEach { preset ->
                                 PresetChip(
                                     label = "${preset}s",
                                     selected = settings.graceResetSeconds == preset,
@@ -457,7 +511,17 @@ fun SettingsScreen(
             }
 
             // 3b. Daily App Open Limit
-            item {
+            item(key = "settings_daily_opens") {
+                var isDraggingOpens by remember { mutableStateOf(false) }
+                var sliderOpens by remember(settings.maxDailyOpens) {
+                    mutableFloatStateOf(settings.maxDailyOpens.toFloat().coerceIn(0f, 20f))
+                }
+                val displayedOpens = if (isDraggingOpens) {
+                    sliderOpens.roundToInt()
+                } else {
+                    settings.maxDailyOpens
+                }
+
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -489,10 +553,10 @@ fun SettingsScreen(
                                 )
                             }
                             Text(
-                                text = if (settings.maxDailyOpens == 0) {
+                                text = if (displayedOpens == 0) {
                                     "Unlimited"
                                 } else {
-                                    "${settings.maxDailyOpens}x / day"
+                                    "${displayedOpens}x / day"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tokens.primary,
@@ -515,17 +579,23 @@ fun SettingsScreen(
                         ) {
                             PresetChip(
                                 label = "Unlimited",
-                                selected = settings.maxDailyOpens == 0,
+                                selected = displayedOpens == 0,
                                 enabled = !locked,
-                                onClick = { onUpdateMaxDailyOpens(0) },
+                                onClick = {
+                                    isDraggingOpens = false
+                                    onUpdateMaxDailyOpens(0)
+                                },
                                 testTag = "opens_preset_0"
                             )
-                            listOf(1, 2, 3, 5, 8, 10).forEach { preset ->
+                            DAILY_OPEN_PRESETS.forEach { preset ->
                                 PresetChip(
                                     label = "${preset}x",
-                                    selected = settings.maxDailyOpens == preset,
+                                    selected = displayedOpens == preset,
                                     enabled = !locked,
-                                    onClick = { onUpdateMaxDailyOpens(preset) },
+                                    onClick = {
+                                        isDraggingOpens = false
+                                        onUpdateMaxDailyOpens(preset)
+                                    },
                                     testTag = "opens_preset_$preset"
                                 )
                             }
@@ -540,6 +610,7 @@ fun SettingsScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
+                                    isDraggingOpens = false
                                     onUpdateMaxDailyOpens((settings.maxDailyOpens - 1).coerceAtLeast(0))
                                 },
                                 enabled = !locked && settings.maxDailyOpens > 0,
@@ -557,8 +628,20 @@ fun SettingsScreen(
                                 )
                             }
                             Slider(
-                                value = settings.maxDailyOpens.toFloat(),
-                                onValueChange = { onUpdateMaxDailyOpens(it.roundToInt()) },
+                                value = if (isDraggingOpens) {
+                                    sliderOpens
+                                } else {
+                                    settings.maxDailyOpens.toFloat().coerceIn(0f, 20f)
+                                },
+                                onValueChange = {
+                                    isDraggingOpens = true
+                                    sliderOpens = it
+                                },
+                                onValueChangeFinished = {
+                                    val committed = sliderOpens.roundToInt()
+                                    isDraggingOpens = false
+                                    onUpdateMaxDailyOpens(committed)
+                                },
                                 valueRange = 0f..20f,
                                 enabled = !locked,
                                 modifier = Modifier.weight(1f),
@@ -570,6 +653,7 @@ fun SettingsScreen(
                             )
                             OutlinedButton(
                                 onClick = {
+                                    isDraggingOpens = false
                                     onUpdateMaxDailyOpens((settings.maxDailyOpens + 1).coerceAtMost(50))
                                 },
                                 enabled = !locked && settings.maxDailyOpens < 50,
@@ -611,7 +695,7 @@ fun SettingsScreen(
             }
 
             // 4. Custom Eye-Rest Reminder Text
-            item {
+            item(key = "settings_reminder") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -707,7 +791,7 @@ fun SettingsScreen(
             }
 
             // 5. Security, Alerts & Local Privacy
-            item {
+            item(key = "settings_security") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -785,7 +869,7 @@ fun SettingsScreen(
             }
 
             // 6. Privacy & Data Card
-            item {
+            item(key = "settings_privacy") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surfaceElevated),
@@ -799,7 +883,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Stillness requests zero internet permissions, disables cloud/ADB backups, never reads screen text, and secures the break lock screen against screenshots.",
+                            text = "Stillness requests zero internet or Accessibility permissions, disables cloud/ADB backups, never reads screen text or payment apps, and secures the break lock screen against screenshots.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = tokens.textSecondary
                         )
@@ -826,7 +910,7 @@ fun SettingsScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(12.dp)) }
+            item(key = "settings_bottom_spacer") { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 }

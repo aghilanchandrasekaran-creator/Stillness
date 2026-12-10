@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
+import java.util.concurrent.ConcurrentHashMap
 import com.example.data.local.BreakHistoryDao
 import com.example.data.local.BreakHistoryEntity
 import com.example.data.local.MonitoredAppDao
@@ -32,6 +36,8 @@ class WellnessRepository(
     private val breakHistoryDao: BreakHistoryDao,
     private val usageSessionDao: UsageSessionDao
 ) {
+    private val appIconCache = ConcurrentHashMap<String, ImageBitmap>()
+
     fun todayDateString(): String {
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     }
@@ -406,11 +412,19 @@ class WellnessRepository(
                     val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                     if (pkg == context.packageName) return@mapNotNull null
                     val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
-                    val icon = runCatching { info.loadIcon(pm) }.getOrNull()
+                    val cachedIcon = appIconCache[pkg] ?: run {
+                        val decoded = runCatching {
+                            info.loadIcon(pm)?.toBitmap(width = 84, height = 84)?.asImageBitmap()
+                        }.getOrNull()
+                        if (decoded != null) {
+                            appIconCache[pkg] = decoded
+                        }
+                        decoded
+                    }
                     InstalledAppInfo(
                         packageName = pkg,
                         appName = label,
-                        icon = icon,
+                        iconBitmap = cachedIcon,
                         isMonitored = enabledPackages.contains(pkg)
                     )
                 }
