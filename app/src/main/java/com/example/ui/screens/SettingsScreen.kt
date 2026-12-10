@@ -15,8 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
@@ -55,9 +60,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ui.WellnessUiState
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MutedSlateSage
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianElevated
@@ -95,6 +107,7 @@ fun SettingsScreen(
 ) {
     val settings = state.settings
     val locked = state.isSettingsLocked
+    val focusManager = LocalFocusManager.current
 
     var draftReminder by remember { mutableStateOf(settings.reminderMessage) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -243,24 +256,45 @@ fun SettingsScreen(
                                     label = "${preset}m",
                                     selected = settings.sessionLimitMinutes == preset,
                                     enabled = !locked,
-                                    onClick = { onUpdateSessionLimit(preset) },
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onUpdateSessionLimit(preset)
+                                    },
                                     testTag = "session_preset_$preset"
                                 )
                             }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
-                        Slider(
-                            value = settings.sessionLimitMinutes.toFloat(),
-                            onValueChange = { onUpdateSessionLimit(it.roundToInt()) },
-                            valueRange = 1f..90f,
-                            enabled = !locked,
-                            colors = SliderDefaults.colors(
-                                thumbColor = SagePrimary,
-                                activeTrackColor = SagePrimary,
-                                inactiveTrackColor = ObsidianBorder
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Slider(
+                                value = settings.sessionLimitMinutes.toFloat().coerceIn(1f, 90f),
+                                onValueChange = {
+                                    focusManager.clearFocus()
+                                    onUpdateSessionLimit(it.roundToInt())
+                                },
+                                valueRange = 1f..90f,
+                                enabled = !locked,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = SagePrimary,
+                                    activeTrackColor = SagePrimary,
+                                    inactiveTrackColor = ObsidianBorder
+                                )
                             )
-                        )
+                            MinuteNumberBox(
+                                value = settings.sessionLimitMinutes,
+                                min = 1,
+                                max = 480,
+                                enabled = !locked,
+                                onValueCommit = onUpdateSessionLimit,
+                                testTag = "session_limit_input"
+                            )
+                        }
                     }
                 }
             }
@@ -312,24 +346,45 @@ fun SettingsScreen(
                                     label = "${preset}m",
                                     selected = settings.breakDurationMinutes == preset,
                                     enabled = !locked,
-                                    onClick = { onUpdateBreakDuration(preset) },
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onUpdateBreakDuration(preset)
+                                    },
                                     testTag = "break_preset_$preset"
                                 )
                             }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
-                        Slider(
-                            value = settings.breakDurationMinutes.toFloat(),
-                            onValueChange = { onUpdateBreakDuration(it.roundToInt()) },
-                            valueRange = 1f..30f,
-                            enabled = !locked,
-                            colors = SliderDefaults.colors(
-                                thumbColor = SagePrimary,
-                                activeTrackColor = SagePrimary,
-                                inactiveTrackColor = ObsidianBorder
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Slider(
+                                value = settings.breakDurationMinutes.toFloat().coerceIn(1f, 30f),
+                                onValueChange = {
+                                    focusManager.clearFocus()
+                                    onUpdateBreakDuration(it.roundToInt())
+                                },
+                                valueRange = 1f..30f,
+                                enabled = !locked,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = SagePrimary,
+                                    activeTrackColor = SagePrimary,
+                                    inactiveTrackColor = ObsidianBorder
+                                )
                             )
-                        )
+                            MinuteNumberBox(
+                                value = settings.breakDurationMinutes,
+                                min = 1,
+                                max = 180,
+                                enabled = !locked,
+                                onValueCommit = onUpdateBreakDuration,
+                                testTag = "break_duration_input"
+                            )
+                        }
                     }
                 }
             }
@@ -830,5 +885,112 @@ private fun SettingToggleRow(
                 uncheckedBorderColor = ObsidianBorder
             )
         )
+    }
+}
+
+@Composable
+private fun MinuteNumberBox(
+    value: Int,
+    min: Int,
+    max: Int,
+    enabled: Boolean,
+    onValueCommit: (Int) -> Unit,
+    testTag: String
+) {
+    val focusManager = LocalFocusManager.current
+    var isFocused by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(value.toString()) }
+
+    LaunchedEffect(value, isFocused) {
+        if (!isFocused) {
+            text = value.toString()
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ObsidianElevated,
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                !enabled -> ObsidianBorder.copy(alpha = 0.5f)
+                isFocused -> SagePrimary
+                else -> ObsidianBorder
+            }
+        ),
+        modifier = Modifier
+            .width(84.dp)
+            .height(48.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            BasicTextField(
+                value = text,
+                onValueChange = { incoming ->
+                    val digits = incoming.filter { it.isDigit() }.take(3)
+                    text = digits
+                    val parsed = digits.toIntOrNull()
+                    if (parsed != null && parsed in min..max) {
+                        onValueCommit(parsed)
+                    }
+                },
+                enabled = enabled,
+                singleLine = true,
+                cursorBrush = SolidColor(SagePrimary),
+                textStyle = MaterialTheme.typography.titleMedium.copy(
+                    color = if (enabled) WarmOffWhite else MutedSlateSage,
+                    fontFamily = JetBrainsMonoFamily,
+                    textAlign = TextAlign.End
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        val parsed = text.toIntOrNull()
+                        val resolved = when {
+                            parsed == null -> value
+                            parsed < min -> min
+                            parsed > max -> max
+                            else -> parsed
+                        }
+                        text = resolved.toString()
+                        onValueCommit(resolved)
+                        focusManager.clearFocus()
+                    }
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .onFocusChanged { focusState ->
+                        val wasFocused = isFocused
+                        isFocused = focusState.isFocused
+                        if (wasFocused && !focusState.isFocused) {
+                            val parsed = text.toIntOrNull()
+                            val resolved = when {
+                                parsed == null -> value
+                                parsed < min -> min
+                                parsed > max -> max
+                                else -> parsed
+                            }
+                            text = resolved.toString()
+                            onValueCommit(resolved)
+                        }
+                    }
+                    .testTag(testTag)
+            )
+            Text(
+                text = "m",
+                style = MaterialTheme.typography.labelMedium,
+                color = MutedSlateSage,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }

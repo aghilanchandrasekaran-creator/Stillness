@@ -48,8 +48,8 @@ class WellnessSettingsRepository(private val context: Context) {
         }
         .map { prefs ->
             WellnessSettings(
-                sessionLimitMinutes = (prefs[Keys.SESSION_LIMIT_MINUTES] ?: 15).coerceIn(1, 120),
-                breakDurationMinutes = (prefs[Keys.BREAK_DURATION_MINUTES] ?: 5).coerceIn(1, 60),
+                sessionLimitMinutes = (prefs[Keys.SESSION_LIMIT_MINUTES] ?: 15).coerceIn(1, 480),
+                breakDurationMinutes = (prefs[Keys.BREAK_DURATION_MINUTES] ?: 5).coerceIn(1, 180),
                 graceResetSeconds = (prefs[Keys.GRACE_RESET_SECONDS] ?: 30).coerceIn(5, 300),
                 maxDailyOpens = (prefs[Keys.MAX_DAILY_OPENS] ?: 0).coerceIn(0, 50),
                 reminderMessage = prefs[Keys.REMINDER_MESSAGE]
@@ -69,13 +69,13 @@ class WellnessSettingsRepository(private val context: Context) {
 
     suspend fun setSessionLimitMinutes(minutes: Int) {
         context.wellnessDataStore.edit {
-            it[Keys.SESSION_LIMIT_MINUTES] = minutes.coerceIn(1, 120)
+            it[Keys.SESSION_LIMIT_MINUTES] = minutes.coerceIn(1, 480)
         }
     }
 
     suspend fun setBreakDurationMinutes(minutes: Int) {
         context.wellnessDataStore.edit {
-            it[Keys.BREAK_DURATION_MINUTES] = minutes.coerceIn(1, 60)
+            it[Keys.BREAK_DURATION_MINUTES] = minutes.coerceIn(1, 180)
         }
     }
 
