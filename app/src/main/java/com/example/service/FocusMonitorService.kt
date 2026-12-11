@@ -37,9 +37,11 @@ import kotlinx.coroutines.launch
 class FocusMonitorService : Service(), FocusServiceBridge {
 
     companion object {
+        private const val ACTION_PING_POLL = "com.example.action.PING_FOCUS_POLL"
         private const val POLL_INTERVAL_MS = 1000L
         private const val INITIAL_LOOKBACK_MS = 4 * 60 * 60_000L
         private const val STALE_QUERY_THRESHOLD_MS = 120_000L
+        private const val HEARTBEAT_STALE_MS = 15_000L
         private const val WATCHDOG_INTERVAL_MS = 10 * 60_000L
         private const val WATCHDOG_RESTART_DELAY_MS = 1_500L
         private const val WATCHDOG_REQUEST_CODE = 5001
@@ -49,7 +51,17 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             private set
 
         @Volatile
+        var lastPollElapsedMs: Long = 0L
+            private set
+
+        @Volatile
         private var cachedMonitoringEnabled: Boolean = true
+
+        fun isHealthy(): Boolean {
+            if (!isRunning) return false
+            val heartbeat = lastPollElapsedMs
+            return heartbeat == 0L || (SystemClock.elapsedRealtime() - heartbeat) < HEARTBEAT_STALE_MS
+        }
 
         fun syncState(context: Context, isMonitoringEnabled: Boolean) {
             cachedMonitoringEnabled = isMonitoringEnabled
@@ -57,8 +69,20 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             val intent = Intent(context, FocusMonitorService::class.java)
             if (shouldRun) {
                 scheduleWatchdog(context, WATCHDOG_INTERVAL_MS)
+                WatchdogScheduler.scheduleJob(context)
                 if (!isRunning) {
                     runCatching { ContextCompat.startForegroundService(context, intent) }
+                } else {
+                    val pingIntent = Intent(context, FocusMonitorService::class.java).apply {
+                        action = ACTION_PING_POLL
+                    }
+                    val pingSent = runCatching {
+                        ContextCompat.startForegroundService(context, pingIntent)
+                        true
+                    }.getOrDefault(false)
+                    if (!pingSent || !isHealthy()) {
+                        runCatching { ContextCompat.startForegroundService(context, intent) }
+                    }
                 }
             } else {
                 cancelWatchdog(context)
@@ -72,7 +96,8 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             val intent = Intent(context, FocusMonitorService::class.java)
             if (shouldRun) {
                 scheduleWatchdog(context, WATCHDOG_INTERVAL_MS)
-                if (!isRunning) {
+                WatchdogScheduler.scheduleJob(context)
+                if (!isHealthy()) {
                     val started = runCatching {
                         ContextCompat.startForegroundService(context, intent)
                     }.isSuccess
@@ -101,12 +126,26 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         fun scheduleWatchdog(context: Context, delayMillis: Long = WATCHDOG_INTERVAL_MS) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val triggerAt = SystemClock.elapsedRealtime() + delayMillis
+            val pendingIntent = watchdogPendingIntent(context)
             runCatching {
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerAt,
-                    watchdogPendingIntent(context)
-                )
+                val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    alarmManager.canScheduleExactAlarms()
+                } else {
+                    true
+                }
+                if (canExact) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pendingIntent
+                    )
+                }
             }
         }
 
@@ -126,6 +165,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
     private var keyguardManager: KeyguardManager? = null
 
     private val foregroundTracker = ForegroundEventTracker()
+    private val pollLock = Any()
     private var lastQueryTimestampMillis: Long = 0L
 
     @Volatile
@@ -155,6 +195,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        lastPollElapsedMs = SystemClock.elapsedRealtime()
         usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
         powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
@@ -178,13 +219,24 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            isRunning = false
+            stopSelf()
+            return
+        }
         scheduleWatchdog(this, WATCHDOG_INTERVAL_MS)
         startPollingLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            isRunning = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (pollingJob?.isActive != true) {
+            startPollingLoop()
+        }
         serviceScope.launch {
             val app = application as StillnessApplication
             val settings = runCatching { app.settingsRepository.settingsFlow.first() }.getOrNull()
@@ -206,12 +258,14 @@ class FocusMonitorService : Service(), FocusServiceBridge {
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (cachedMonitoringEnabled && PermissionChecker.isUsageStatsGranted(applicationContext)) {
             scheduleWatchdog(applicationContext, WATCHDOG_RESTART_DELAY_MS)
+            WatchdogScheduler.scheduleImmediateReviveJob(applicationContext)
         }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         isRunning = false
+        lastPollElapsedMs = 0L
         pollingJob?.cancel()
         pollingJob = null
         serviceScope.cancel()
@@ -234,7 +288,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         return screenOn && !locked
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
         val app = application as StillnessApplication
         val notification = app.notificationHelper.buildForegroundGuardNotification()
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -242,20 +296,22 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         } else {
             0
         }
-        runCatching {
+        return runCatching {
             ServiceCompat.startForeground(
                 this,
                 NotificationHelper.SERVICE_NOTIFICATION_ID,
                 notification,
                 fgsType
             )
-        }
+            true
+        }.getOrDefault(false)
     }
 
     private fun startPollingLoop() {
         pollingJob?.cancel()
         pollingJob = serviceScope.launch {
             while (isActive) {
+                lastPollElapsedMs = SystemClock.elapsedRealtime()
                 val activeNow = computeIsActivelyInteractive()
                 if (activeNow != isInteractive) {
                     isInteractive = activeNow
@@ -270,36 +326,47 @@ class FocusMonitorService : Service(), FocusServiceBridge {
     }
 
     private fun pollForegroundPackage() {
-        if (!PermissionChecker.isUsageStatsGranted(this)) return
-        val usm = usageStatsManager ?: return
+        val observedPackage: String? = synchronized(pollLock) {
+            if (!PermissionChecker.isUsageStatsGranted(this)) return
+            val usm = usageStatsManager ?: return
 
-        val now = System.currentTimeMillis()
-        val isInitialOrStale = lastQueryTimestampMillis == 0L ||
-            (now - lastQueryTimestampMillis) > STALE_QUERY_THRESHOLD_MS
+            val now = System.currentTimeMillis()
+            val isInitialOrStale = lastQueryTimestampMillis == 0L ||
+                (now - lastQueryTimestampMillis) > STALE_QUERY_THRESHOLD_MS
 
-        if (isInitialOrStale) {
-            foregroundTracker.reset()
+            if (isInitialOrStale) {
+                foregroundTracker.reset()
+            }
+
+            val windowStart = if (isInitialOrStale) {
+                (now - INITIAL_LOOKBACK_MS).coerceAtLeast(0L)
+            } else {
+                (lastQueryTimestampMillis - 2_000L).coerceAtLeast(now - 60_000L)
+            }
+
+            querySampledEvents(usm, windowStart, now)?.let { events ->
+                foregroundTracker.processEvents(events.asSequence())
+            }
+
+            if (foregroundTracker.activePackage == null) {
+                val fallbackInfo = queryFallbackRecentPackageInfo(usm, now)
+                if (fallbackInfo != null) {
+                    foregroundTracker.applyRecentStatsFallbackIfNeeded(
+                        fallbackPackage = fallbackInfo.first,
+                        fallbackLastTimeUsedMillis = fallbackInfo.second,
+                        nowMillis = now,
+                        isInitialOrStale = isInitialOrStale
+                    )
+                }
+            }
+
+            lastQueryTimestampMillis = now
+            lastPollElapsedMs = SystemClock.elapsedRealtime()
+            foregroundTracker.activePackage
         }
-
-        val windowStart = if (isInitialOrStale) {
-            (now - INITIAL_LOOKBACK_MS).coerceAtLeast(0L)
-        } else {
-            (lastQueryTimestampMillis - 2_000L).coerceAtLeast(now - 60_000L)
-        }
-
-        querySampledEvents(usm, windowStart, now)?.let { events ->
-            foregroundTracker.processEvents(events.asSequence())
-        }
-
-        if (isInitialOrStale && foregroundTracker.activePackage == null) {
-            val fallbackPkg = queryFallbackRecentPackage(usm, now)
-            foregroundTracker.applyFallbackIfEmpty(fallbackPkg, now)
-        }
-
-        lastQueryTimestampMillis = now
 
         (application as StillnessApplication).coordinator
-            .onForegroundPackageObserved(foregroundTracker.activePackage)
+            .onForegroundPackageObserved(observedPackage)
     }
 
     private fun querySampledEvents(
@@ -346,7 +413,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         }.getOrNull()
     }
 
-    private fun queryFallbackRecentPackage(usm: UsageStatsManager, now: Long): String? {
+    private fun queryFallbackRecentPackageInfo(usm: UsageStatsManager, now: Long): Pair<String, Long>? {
         return runCatching {
             val stats = usm.queryUsageStats(
                 UsageStatsManager.INTERVAL_BEST,
@@ -354,14 +421,14 @@ class FocusMonitorService : Service(), FocusServiceBridge {
                 now
             )
             val recencyCutoff = now - 30 * 60_000L
-            stats
+            val top = stats
                 ?.filter {
                     it.packageName != "com.android.systemui" &&
                         it.packageName != "android" &&
                         it.lastTimeUsed >= recencyCutoff
                 }
                 ?.maxByOrNull { it.lastTimeUsed }
-                ?.packageName
+            if (top != null) top.packageName to top.lastTimeUsed else null
         }.getOrNull()
     }
 }

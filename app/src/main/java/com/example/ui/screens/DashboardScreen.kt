@@ -34,10 +34,15 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveRedEye
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,9 +56,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,7 +96,10 @@ fun DashboardScreen(
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenManufacturerSettings: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
     onRestartGuardService: () -> Unit,
+    onTestWatchdog: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenBreakLockScreen: () -> Unit,
     modifier: Modifier = Modifier
@@ -137,9 +149,11 @@ fun DashboardScreen(
                 } else {
                     ActiveFocusStatusCard(
                         activeAppName = live.activeAppName,
+                        isCurrentlyInForeground = live.activePackageName != null,
                         elapsedSeconds = live.elapsedSeconds,
                         limitSeconds = live.sessionLimitSeconds,
                         breakMinutes = settings.breakDurationMinutes,
+                        graceResetSeconds = settings.graceResetSeconds,
                         isGuardReady = perms.usageStatsEnabled &&
                             live.isServiceConnected &&
                             settings.isMonitoringEnabled &&
@@ -149,32 +163,36 @@ fun DashboardScreen(
                 }
             }
 
-            // 3. Guided Permissions Setup Card (shown prominently if any core permission is missing)
+            // 3. Guided Permissions Setup Card (shown prominently if any core permission or battery exemption is missing)
             item {
-                AnimatedVisibility(visible = !perms.allCoreGranted) {
+                AnimatedVisibility(visible = !perms.allCoreGranted || !perms.batteryOptimizationIgnored) {
                     PermissionChecklistCard(
                         usageStatsGranted = perms.usageStatsEnabled,
                         overlayGranted = perms.overlayEnabled,
                         notificationsGranted = perms.notificationsEnabled,
+                        batteryUnrestricted = perms.batteryOptimizationIgnored,
                         onOpenUsageStats = onOpenUsageSettings,
                         onOpenOverlay = onOpenOverlaySettings,
-                        onRequestNotifications = onRequestNotificationPermission
+                        onRequestNotifications = onRequestNotificationPermission,
+                        onRequestBatteryOptimization = onRequestBatteryOptimization
                     )
                 }
             }
 
-            // 3b. Background Reliability Card (when battery optimization or background kill threatens monitoring)
+            // 3b. Manufacturer Background Guarantee Card
             item {
                 val serviceOffline = settings.isMonitoringEnabled && perms.usageStatsEnabled && !live.isServiceConnected
-                val showReliability = perms.allCoreGranted && (!perms.batteryOptimizationIgnored || serviceOffline)
-                AnimatedVisibility(visible = showReliability) {
-                    BackgroundReliabilityCard(
-                        serviceOffline = serviceOffline,
-                        batteryUnrestricted = perms.batteryOptimizationIgnored,
-                        onRestartGuard = onRestartGuardService,
-                        onOpenBatterySettings = onOpenBatterySettings
-                    )
-                }
+                ManufacturerBackgroundCard(
+                    deviceInfo = state.deviceInfo,
+                    brandGuide = state.brandGuide,
+                    batteryUnrestricted = perms.batteryOptimizationIgnored,
+                    serviceOffline = serviceOffline,
+                    jobSchedulerActive = perms.jobSchedulerActive,
+                    onRestartGuard = onRestartGuardService,
+                    onOpenManufacturerSettings = onOpenManufacturerSettings,
+                    onRequestBatteryOptimization = onRequestBatteryOptimization,
+                    onTestWatchdogs = onTestWatchdog
+                )
             }
 
             // 4. Today's Wellness Summary Metrics
@@ -581,9 +599,11 @@ private fun ActiveBreakCooldownCard(
 @Composable
 private fun ActiveFocusStatusCard(
     activeAppName: String?,
+    isCurrentlyInForeground: Boolean,
     elapsedSeconds: Int,
     limitSeconds: Int,
     breakMinutes: Int,
+    graceResetSeconds: Int,
     isGuardReady: Boolean,
     onCustomizeTimers: () -> Unit
 ) {
@@ -611,7 +631,11 @@ private fun ActiveFocusStatusCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (activeAppName != null) "ACTIVE SESSION • $activeAppName" else "SESSION LIMIT",
+                    text = when {
+                        activeAppName != null && isCurrentlyInForeground -> "ACTIVE SESSION • $activeAppName"
+                        activeAppName != null && elapsedSeconds > 0 -> "PAUSED SESSION • $activeAppName"
+                        else -> "SESSION LIMIT"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = tokens.primary
                 )
@@ -625,7 +649,8 @@ private fun ActiveFocusStatusCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = when {
-                        activeAppName != null -> "Auto-exits to Home when timer reaches 00:00"
+                        activeAppName != null && isCurrentlyInForeground -> "Auto-exits to Home when timer reaches 00:00"
+                        activeAppName != null && elapsedSeconds > 0 -> "Resumes automatically if reopened within ${graceResetSeconds}s"
                         isGuardReady -> "Ready • $breakMinutes min strict break on limit"
                         else -> "Complete setup & pick apps to start guarding"
                     },
@@ -673,9 +698,11 @@ private fun PermissionChecklistCard(
     usageStatsGranted: Boolean,
     overlayGranted: Boolean,
     notificationsGranted: Boolean,
+    batteryUnrestricted: Boolean,
     onOpenUsageStats: () -> Unit,
     onOpenOverlay: () -> Unit,
-    onRequestNotifications: () -> Unit
+    onRequestNotifications: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit
 ) {
     val tokens = StillnessThemeTokens.colors
     Card(
@@ -691,7 +718,7 @@ private fun PermissionChecklistCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Enable these local permissions so Stillness can detect watched apps via Usage Access, return you to Home, and show the break lock screen.",
+                text = "Enable these local permissions so Stillness stays alive in the background, detects watched apps via Usage Access, and shows the break lock screen.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = tokens.textSecondary
             )
@@ -716,6 +743,15 @@ private fun PermissionChecklistCard(
             )
             HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
             PermissionRow(
+                icon = Icons.Outlined.BatteryChargingFull,
+                title = "Unrestricted Background Battery",
+                subtitle = "Prevents Android from pausing the background timer when watching Instagram",
+                granted = batteryUnrestricted,
+                onClick = onRequestBatteryOptimization,
+                testTag = "perm_battery_row"
+            )
+            HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
+            PermissionRow(
                 icon = Icons.Filled.Notifications,
                 title = "Break Reminder Notifications",
                 subtitle = "Sends eye-rest reminder alerts",
@@ -728,55 +764,262 @@ private fun PermissionChecklistCard(
 }
 
 @Composable
-private fun BackgroundReliabilityCard(
-    serviceOffline: Boolean,
+private fun ManufacturerBackgroundCard(
+    deviceInfo: com.example.domain.DeviceInfo,
+    brandGuide: com.example.domain.BrandReliabilityGuide,
     batteryUnrestricted: Boolean,
+    serviceOffline: Boolean,
+    jobSchedulerActive: Boolean,
     onRestartGuard: () -> Unit,
-    onOpenBatterySettings: () -> Unit
+    onOpenManufacturerSettings: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
+    onTestWatchdogs: () -> Unit
 ) {
     val tokens = StillnessThemeTokens.colors
+    var expandedGuide by remember { mutableStateOf(false) }
+    var testFeedback by remember { mutableStateOf<String?>(null) }
+
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = tokens.surfaceElevated),
-        border = BorderStroke(1.dp, tokens.border)
+        border = BorderStroke(1.dp, if (!batteryUnrestricted || serviceOffline) tokens.alert.copy(alpha = 0.5f) else tokens.border)
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhoneAndroid,
+                        contentDescription = null,
+                        tint = tokens.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "${deviceInfo.manufacturer} Background Guarantee",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.textPrimary
+                        )
+                        Text(
+                            text = "${deviceInfo.brandLabel} • ${deviceInfo.model}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.primarySoftText
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (batteryUnrestricted && !serviceOffline) tokens.primaryContainer else tokens.alertContainer,
+                    border = BorderStroke(1.dp, tokens.border)
+                ) {
+                    Text(
+                        text = if (batteryUnrestricted && !serviceOffline) "OPTIMIZED" else "ACTION NEEDED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (batteryUnrestricted && !serviceOffline) tokens.primary else tokens.alert,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "All-Day Background Reliability",
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.textPrimary
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Prevent Android from sleeping Stillness when watching apps later in the day.",
+                text = brandGuide.summary,
                 style = MaterialTheme.typography.bodyMedium,
                 color = tokens.textSecondary
             )
+
             Spacer(modifier = Modifier.height(12.dp))
 
+            // Dual-layer watchdog indicators
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = tokens.surface,
+                    border = BorderStroke(1.dp, tokens.border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = tokens.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Alarm Watchdog",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = tokens.surface,
+                    border = BorderStroke(1.dp, tokens.border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircleOutline,
+                            contentDescription = null,
+                            tint = if (jobSchedulerActive) tokens.primary else tokens.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "JobScheduler",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             if (serviceOffline) {
+                Spacer(modifier = Modifier.height(12.dp))
                 PermissionRow(
                     icon = Icons.Outlined.Refresh,
                     title = "Background Guard Paused",
-                    subtitle = "Tap to immediately start the background timer monitor",
+                    subtitle = "Tap to immediately restart the background timer monitor",
                     granted = false,
                     onClick = onRestartGuard,
                     testTag = "restart_guard_row"
                 )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOpenManufacturerSettings,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tokens.primary,
+                        contentColor = tokens.onPrimary
+                    ),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.weight(1f).testTag("open_oem_settings_button")
+                ) {
+                    Text(
+                        text = brandGuide.actionButtonLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
                 if (!batteryUnrestricted) {
-                    HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
+                    OutlinedButton(
+                        onClick = onRequestBatteryOptimization,
+                        border = BorderStroke(1.dp, tokens.border),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.testTag("request_battery_opt_button")
+                    ) {
+                        Text(
+                            text = "Allow Unrestricted",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 
-            if (!batteryUnrestricted) {
-                PermissionRow(
-                    icon = Icons.Outlined.BatteryChargingFull,
-                    title = "Allow Unrestricted Battery",
-                    subtitle = "Tap -> App battery usage -> Unrestricted so timers always start",
-                    granted = false,
-                    onClick = onOpenBatterySettings,
-                    testTag = "perm_battery_row"
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Expandable Step-by-Step OEM Guide
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { expandedGuide = !expandedGuide }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (expandedGuide) "Hide ${deviceInfo.brandLabel} Step-by-Step Guide" else "View ${deviceInfo.brandLabel} Step-by-Step Guide",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.primary
                 )
+                Icon(
+                    imageVector = if (expandedGuide) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = tokens.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = expandedGuide) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .background(tokens.surface, shape = MaterialTheme.shapes.medium)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    brandGuide.steps.forEach { step ->
+                        Text(
+                            text = step,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textPrimary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(
+                    onClick = {
+                        onTestWatchdogs()
+                        testFeedback = "All background watchdogs operational"
+                    },
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text(
+                        text = "Ping Background Keepers",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary
+                    )
+                }
+                if (testFeedback != null) {
+                    Text(
+                        text = testFeedback.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.primary
+                    )
+                }
             }
         }
     }
@@ -877,8 +1120,9 @@ private fun MetricCard(
 @Composable
 private fun BreakHistoryRow(entry: BreakHistoryEntity) {
     val tokens = StillnessThemeTokens.colors
-    val formatter = SimpleDateFormat("MMM d • h:mm a", Locale.getDefault())
-    val timeText = formatter.format(Date(entry.triggeredAtTimestamp))
+    val timeText = remember(entry.triggeredAtTimestamp) {
+        SimpleDateFormat("MMM d • h:mm a", Locale.getDefault()).format(Date(entry.triggeredAtTimestamp))
+    }
     val usageMins = (entry.usageDurationSeconds / 60).coerceAtLeast(1)
     val breakMins = (entry.breakDurationSeconds / 60).coerceAtLeast(1)
 

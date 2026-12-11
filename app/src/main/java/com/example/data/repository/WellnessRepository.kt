@@ -16,10 +16,14 @@ import com.example.data.local.MonitoredAppDao
 import com.example.data.local.MonitoredAppEntity
 import com.example.data.local.UsageSessionDao
 import com.example.data.local.UsageSessionEntity
+import com.example.data.local.WebBlockMode
+import com.example.data.local.WebRuleDao
+import com.example.data.local.WebRuleEntity
 import com.example.domain.AnalyticsSummary
 import com.example.domain.BlockedAppWeeklyAverage
 import com.example.domain.DailyBucketPoint
 import com.example.domain.LiveMonitorState
+import com.example.domain.ParsedWebRule
 import com.example.domain.WeeklyDayPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -34,7 +38,8 @@ class WellnessRepository(
     private val context: Context,
     private val monitoredAppDao: MonitoredAppDao,
     private val breakHistoryDao: BreakHistoryDao,
-    private val usageSessionDao: UsageSessionDao
+    private val usageSessionDao: UsageSessionDao,
+    private val webRuleDao: WebRuleDao
 ) {
     private val appIconCache = ConcurrentHashMap<String, ImageBitmap>()
 
@@ -105,6 +110,60 @@ class WellnessRepository(
 
     suspend fun clearAllMonitoredApps() {
         monitoredAppDao.clearAll()
+    }
+
+    fun observeAllWebRules(): Flow<List<WebRuleEntity>> =
+        webRuleDao.observeAllRules()
+
+    fun observeEnabledWebRules(): Flow<List<WebRuleEntity>> =
+        webRuleDao.observeEnabledRules()
+
+    fun effectiveWebAttemptsToday(rule: WebRuleEntity): Int {
+        return if (rule.lastAttemptDate == todayDateString()) rule.blockedAttemptsToday else 0
+    }
+
+    suspend fun addOrUpdateWebRule(parsed: ParsedWebRule, mode: WebBlockMode) {
+        val today = todayDateString()
+        val existing = webRuleDao.getByDomain(parsed.domain)
+        val preservedAttempts = if (existing != null && existing.lastAttemptDate == today) {
+            existing.blockedAttemptsToday
+        } else {
+            0
+        }
+        webRuleDao.upsertRule(
+            WebRuleEntity(
+                domain = parsed.domain,
+                displayUrl = parsed.displayUrl,
+                pathFilter = parsed.pathFilter,
+                label = parsed.label,
+                blockMode = mode.name,
+                isEnabled = true,
+                blockedAttemptsToday = preservedAttempts,
+                lastAttemptDate = today,
+                createdAtTimestamp = existing?.createdAtTimestamp ?: System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setWebRuleEnabled(domain: String, enabled: Boolean) {
+        webRuleDao.setRuleEnabled(domain, enabled)
+    }
+
+    suspend fun setWebRuleMode(domain: String, mode: WebBlockMode) {
+        webRuleDao.setRuleMode(domain, mode.name)
+    }
+
+    suspend fun deleteWebRule(domain: String) {
+        webRuleDao.deleteByDomain(domain)
+    }
+
+    suspend fun incrementWebAttempt(domain: String): Int {
+        val today = todayDateString()
+        val existing = webRuleDao.getByDomain(domain) ?: return 0
+        val current = if (existing.lastAttemptDate == today) existing.blockedAttemptsToday else 0
+        val updated = current + 1
+        webRuleDao.updateAttemptCount(domain, updated, today)
+        return updated
     }
 
     suspend fun recordBreak(

@@ -8,14 +8,20 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [MonitoredAppEntity::class, BreakHistoryEntity::class, UsageSessionEntity::class],
-    version = 3,
+    entities = [
+        MonitoredAppEntity::class,
+        BreakHistoryEntity::class,
+        UsageSessionEntity::class,
+        WebRuleEntity::class
+    ],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun monitoredAppDao(): MonitoredAppDao
     abstract fun breakHistoryDao(): BreakHistoryDao
     abstract fun usageSessionDao(): UsageSessionDao
+    abstract fun webRuleDao(): WebRuleDao
 
     companion object {
         @Volatile
@@ -51,6 +57,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS web_rules (
+                        domain TEXT PRIMARY KEY NOT NULL,
+                        displayUrl TEXT NOT NULL,
+                        pathFilter TEXT NOT NULL DEFAULT '',
+                        label TEXT NOT NULL,
+                        blockMode TEXT NOT NULL DEFAULT 'ALWAYS_BLOCK',
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        blockedAttemptsToday INTEGER NOT NULL DEFAULT 0,
+                        lastAttemptDate TEXT NOT NULL DEFAULT '',
+                        createdAtTimestamp INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -58,7 +84,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "stillness_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

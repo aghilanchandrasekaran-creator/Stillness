@@ -31,10 +31,16 @@ class BootStartReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
                 val app = appContext as? StillnessApplication ?: return@launch
-                val enabled = runCatching {
-                    app.settingsRepository.settingsFlow.first().isMonitoringEnabled
-                }.getOrDefault(true)
+                val settings = runCatching {
+                    app.settingsRepository.settingsFlow.first()
+                }.getOrNull()
+                val enabled = settings?.isMonitoringEnabled ?: true
+                val webGuardEnabled = settings?.isWebGuardEnabled ?: false
+                WatchdogScheduler.scheduleJob(appContext)
                 FocusMonitorService.syncStateFromBackground(appContext, enabled)
+                if (webGuardEnabled) {
+                    WebGuardVpnService.syncState(appContext, true)
+                }
             } finally {
                 pendingResult.finish()
             }

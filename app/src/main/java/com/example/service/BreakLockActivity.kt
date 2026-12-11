@@ -3,11 +3,11 @@ package com.example.service
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -71,7 +71,7 @@ import com.example.ui.theme.WarmOffWhite
 import com.example.ui.theme.artworkTintColorFilter
 import com.example.ui.theme.isThemeDark
 
-class BreakLockActivity : ComponentActivity() {
+class BreakLockActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,9 +111,14 @@ class BreakLockActivity : ComponentActivity() {
                 accentPalette = settings.accentPalette
             ) {
                 val liveState by app.coordinator.liveState.collectAsStateWithLifecycle()
+                val webLiveState by app.webCoordinator.webLiveState.collectAsStateWithLifecycle()
 
-                LaunchedEffect(liveState.isOnBreak, liveState.isDailyOpenLimitLocked) {
-                    if (!liveState.isOnBreak && !liveState.isDailyOpenLimitLocked) {
+                val isAnyBreakActive = liveState.isOnBreak ||
+                    liveState.isDailyOpenLimitLocked ||
+                    webLiveState.isOnWebBreak
+
+                LaunchedEffect(isAnyBreakActive) {
+                    if (!isAnyBreakActive) {
                         finish()
                     }
                 }
@@ -123,11 +128,30 @@ class BreakLockActivity : ComponentActivity() {
                     goHome(app)
                 }
 
+                val displayAppName = when {
+                    liveState.isOnBreak -> liveState.breakReasonAppName
+                    webLiveState.isOnWebBreak -> webLiveState.breakReasonLabel
+                    else -> liveState.dailyLimitAppName
+                }
+                val displayRemainingSeconds = when {
+                    liveState.isOnBreak -> liveState.breakRemainingSeconds
+                    webLiveState.isOnWebBreak -> webLiveState.breakRemainingSeconds
+                    else -> 0
+                }
+                val displayTotalSeconds = when {
+                    liveState.isOnBreak -> liveState.breakTotalSeconds
+                    webLiveState.isOnWebBreak -> webLiveState.breakTotalSeconds
+                    else -> 1
+                }
+                val isDailyLimitOnly = !liveState.isOnBreak &&
+                    !webLiveState.isOnWebBreak &&
+                    liveState.isDailyOpenLimitLocked
+
                 BreakLockScreen(
-                    appName = if (liveState.isOnBreak) liveState.breakReasonAppName else liveState.dailyLimitAppName,
-                    remainingSeconds = liveState.breakRemainingSeconds,
-                    totalSeconds = liveState.breakTotalSeconds,
-                    isDailyLimitLock = !liveState.isOnBreak && liveState.isDailyOpenLimitLocked,
+                    appName = displayAppName,
+                    remainingSeconds = displayRemainingSeconds,
+                    totalSeconds = displayTotalSeconds,
+                    isDailyLimitLock = isDailyLimitOnly,
                     dailyUsed = liveState.dailyLimitUsed,
                     dailyMax = liveState.dailyLimitMax,
                     reminderMessage = liveState.reminderMessage,
@@ -162,6 +186,7 @@ private fun BreakLockScreen(
     onGoHome: () -> Unit
 ) {
     val tokens = StillnessThemeTokens.colors
+
     val progress = if (isDailyLimitLock) {
         1f
     } else if (totalSeconds > 0) {
@@ -350,7 +375,7 @@ private fun BreakLockScreen(
                 }
             }
 
-            // Bottom Home return (no skip option!)
+            // Bottom Home return
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()

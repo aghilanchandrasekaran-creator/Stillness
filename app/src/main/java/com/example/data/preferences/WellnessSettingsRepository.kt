@@ -38,6 +38,12 @@ class WellnessSettingsRepository(private val context: Context) {
         val LAST_BROKEN_APP_NAME = stringPreferencesKey("last_broken_app_name")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
+        val IS_WEB_GUARD_ENABLED = booleanPreferencesKey("is_web_guard_enabled")
+        val WEB_SESSION_LIMIT_MINUTES = intPreferencesKey("web_session_limit_minutes")
+        val WEB_BREAK_DURATION_MINUTES = intPreferencesKey("web_break_duration_minutes")
+        val WEB_BREAK_END_TIMESTAMP = longPreferencesKey("web_break_end_timestamp")
+        val WEB_BREAK_DURATION_SNAPSHOT_SECONDS = intPreferencesKey("web_break_duration_snapshot_seconds")
+        val LAST_BROKEN_WEB_LABEL = stringPreferencesKey("last_broken_web_label")
     }
 
     val settingsFlow: Flow<WellnessSettings> = context.wellnessDataStore.data
@@ -67,7 +73,13 @@ class WellnessSettingsRepository(private val context: Context) {
                 breakDurationSnapshotSeconds = prefs[Keys.BREAK_DURATION_SNAPSHOT_SECONDS] ?: 300,
                 lastBrokenAppName = prefs[Keys.LAST_BROKEN_APP_NAME] ?: "",
                 themeMode = AppThemeMode.fromStored(prefs[Keys.THEME_MODE]),
-                accentPalette = AppAccentPalette.fromStored(prefs[Keys.ACCENT_PALETTE])
+                accentPalette = AppAccentPalette.fromStored(prefs[Keys.ACCENT_PALETTE]),
+                isWebGuardEnabled = prefs[Keys.IS_WEB_GUARD_ENABLED] ?: false,
+                webSessionLimitMinutes = (prefs[Keys.WEB_SESSION_LIMIT_MINUTES] ?: 15).coerceIn(1, 480),
+                webBreakDurationMinutes = (prefs[Keys.WEB_BREAK_DURATION_MINUTES] ?: 5).coerceIn(1, 180),
+                webBreakEndTimestampMillis = prefs[Keys.WEB_BREAK_END_TIMESTAMP] ?: 0L,
+                webBreakDurationSnapshotSeconds = prefs[Keys.WEB_BREAK_DURATION_SNAPSHOT_SECONDS] ?: 300,
+                lastBrokenWebLabel = prefs[Keys.LAST_BROKEN_WEB_LABEL] ?: ""
             )
         }
 
@@ -149,6 +161,41 @@ class WellnessSettingsRepository(private val context: Context) {
         context.wellnessDataStore.edit {
             it[Keys.BREAK_END_TIMESTAMP] = 0L
             it[Keys.LAST_BROKEN_APP_NAME] = ""
+        }
+    }
+
+    suspend fun setWebGuardEnabled(enabled: Boolean) {
+        context.wellnessDataStore.edit { it[Keys.IS_WEB_GUARD_ENABLED] = enabled }
+    }
+
+    suspend fun setWebSessionLimitMinutes(minutes: Int) {
+        context.wellnessDataStore.edit {
+            it[Keys.WEB_SESSION_LIMIT_MINUTES] = minutes.coerceIn(1, 480)
+        }
+    }
+
+    suspend fun setWebBreakDurationMinutes(minutes: Int) {
+        context.wellnessDataStore.edit {
+            it[Keys.WEB_BREAK_DURATION_MINUTES] = minutes.coerceIn(1, 180)
+        }
+    }
+
+    suspend fun startWebBreakCooldown(
+        endTimestampMillis: Long,
+        durationSeconds: Int,
+        label: String
+    ) {
+        context.wellnessDataStore.edit {
+            it[Keys.WEB_BREAK_END_TIMESTAMP] = endTimestampMillis
+            it[Keys.WEB_BREAK_DURATION_SNAPSHOT_SECONDS] = durationSeconds
+            it[Keys.LAST_BROKEN_WEB_LABEL] = label
+        }
+    }
+
+    suspend fun clearWebBreakCooldown() {
+        context.wellnessDataStore.edit {
+            it[Keys.WEB_BREAK_END_TIMESTAMP] = 0L
+            it[Keys.LAST_BROKEN_WEB_LABEL] = ""
         }
     }
 }

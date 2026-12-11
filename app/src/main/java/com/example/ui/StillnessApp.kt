@@ -2,12 +2,16 @@ package com.example.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -20,10 +24,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.HorizontalDivider
@@ -60,11 +66,13 @@ import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.AppsPickerScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WebGuardScreen
 import com.example.ui.theme.StillnessThemeTokens
 
 object StillnessRoutes {
     const val ROUTE_DASHBOARD = "dashboard"
     const val ROUTE_APPS = "apps"
+    const val ROUTE_WEB = "web"
     const val ROUTE_ANALYTICS = "analytics"
     const val ROUTE_SETTINGS = "settings"
 }
@@ -93,6 +101,13 @@ private val NAV_ITEMS = listOf(
         testTag = "nav_apps"
     ),
     NavDestinationItem(
+        route = StillnessRoutes.ROUTE_WEB,
+        labelRes = R.string.nav_web,
+        selectedIcon = Icons.Filled.Language,
+        unselectedIcon = Icons.Outlined.Language,
+        testTag = "nav_web"
+    ),
+    NavDestinationItem(
         route = StillnessRoutes.ROUTE_ANALYTICS,
         labelRes = R.string.nav_analytics,
         selectedIcon = Icons.Filled.BarChart,
@@ -118,6 +133,13 @@ fun StillnessApp(viewModel: WellnessViewModel) {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { viewModel.refreshPermissions() }
+    )
+
+    val vpnConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            viewModel.onVpnConsentResult(result.resultCode == android.app.Activity.RESULT_OK)
+        }
     )
 
     DisposableEffect(lifecycleOwner) {
@@ -251,7 +273,10 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onOpenOverlaySettings = { openOverlaySettings(context) },
                             onOpenUsageSettings = { openUsageAccessSettings(context) },
                             onOpenBatterySettings = { openAppBatteryDetails(context) },
+                            onOpenManufacturerSettings = { viewModel.openManufacturerSettings(context) },
+                            onRequestBatteryOptimization = { viewModel.requestBatteryOptimization(context) },
                             onRestartGuardService = viewModel::restartGuardService,
+                            onTestWatchdog = { viewModel.triggerWatchdogPing(context) },
                             onRequestNotificationPermission = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -274,6 +299,31 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onSearchQueryChange = viewModel::onSearchQueryChange,
                             onFilterSelectedChange = viewModel::onShowOnlySelectedChange,
                             onToggleApp = viewModel::toggleAppMonitored
+                        )
+                    }
+
+                    composable(StillnessRoutes.ROUTE_WEB) {
+                        val webUiState by viewModel.webUiState.collectAsStateWithLifecycle()
+                        WebGuardScreen(
+                            state = webUiState,
+                            onToggleWebGuard = viewModel::setWebGuardEnabled,
+                            onRequestVpnConsent = {
+                                val prepareIntent = VpnService.prepare(context)
+                                if (prepareIntent != null) {
+                                    vpnConsentLauncher.launch(prepareIntent)
+                                } else {
+                                    viewModel.onVpnConsentResult(true)
+                                }
+                            },
+                            onAddWebRule = viewModel::addWebRule,
+                            onToggleRuleEnabled = viewModel::toggleWebRuleEnabled,
+                            onUpdateRuleMode = viewModel::updateWebRuleMode,
+                            onDeleteRule = viewModel::deleteWebRule,
+                            onUpdateWebSessionLimit = viewModel::updateWebSessionLimit,
+                            onUpdateWebBreakDuration = viewModel::updateWebBreakDuration,
+                            onStartManualWebSession = viewModel::startManualWebSession,
+                            onStopActiveWebSession = viewModel::stopActiveWebSession,
+                            onOpenNetworkSettings = { openWirelessSettings(context) }
                         )
                     }
 
@@ -307,7 +357,25 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onToggleLiveTimerNotification = viewModel::toggleLiveTimerNotification,
                             onToggleLockSettingsDuringBreak = viewModel::toggleLockSettingsDuringBreak,
                             onTestBreak = viewModel::triggerTestBreak,
-                            onClearHistory = viewModel::clearBreakHistory
+                            onClearHistory = viewModel::clearBreakHistory,
+                            onOpenManufacturerSettings = { viewModel.openManufacturerSettings(context) },
+                            onRequestBatteryOptimization = { viewModel.requestBatteryOptimization(context) },
+                            onTestWatchdog = { viewModel.triggerWatchdogPing(context) },
+                            onOpenDeviceAdminActivation = { viewModel.openDeviceAdminActivation(context) },
+                            onRemoveDeviceAdminWithAuth = {
+                                val hostActivity = context.findFragmentActivity()
+                                if (hostActivity != null) {
+                                    viewModel.removeDeviceAdminWithAuth(hostActivity) { _, message ->
+                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Unable to open biometric prompt from this screen.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
                         )
                     }
                 }
@@ -349,4 +417,24 @@ private fun openAppBatteryDetails(context: Context) {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
+}
+
+private fun openWirelessSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(intent) }.isFailure) {
+        val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(fallback) }
+    }
+}
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? {
+    return when (this) {
+        is FragmentActivity -> this
+        is ContextWrapper -> baseContext.findFragmentActivity()
+        else -> null
+    }
 }

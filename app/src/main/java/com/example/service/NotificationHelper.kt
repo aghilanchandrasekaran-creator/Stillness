@@ -28,6 +28,7 @@ class NotificationHelper(private val context: Context) {
         const val BREAK_NOTIFICATION_ID = 4002
         const val SERVICE_NOTIFICATION_ID = 4003
         const val RESUME_GUARD_NOTIFICATION_ID = 4004
+        const val WEB_SHIELD_NOTIFICATION_ID = 4005
     }
 
     init {
@@ -81,6 +82,26 @@ class NotificationHelper(private val context: Context) {
             .setSmallIcon(R.drawable.ic_stat_stillness)
             .setContentTitle(context.getString(R.string.focus_guard_service_title))
             .setContentText(context.getString(R.string.focus_guard_service_text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(openAppIntent)
+            .build()
+    }
+
+    fun buildWebShieldNotification(): android.app.Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            5,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return NotificationCompat.Builder(context, CHANNEL_MONITOR_ID)
+            .setSmallIcon(R.drawable.ic_stat_stillness)
+            .setContentTitle(context.getString(R.string.web_shield_service_title))
+            .setContentText(context.getString(R.string.web_shield_service_text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -253,18 +274,20 @@ class NotificationHelper(private val context: Context) {
     }
 
     private fun triggerGentleVibration() {
-        val pattern = longArrayOf(0L, 180L, 100L, 260L)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
-        } else {
-            @Suppress("DEPRECATION")
-            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        runCatching {
+            val pattern = longArrayOf(0L, 180L, 100L, 260L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator?.vibrate(pattern, -1)
+                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(pattern, -1)
+                }
             }
         }
     }

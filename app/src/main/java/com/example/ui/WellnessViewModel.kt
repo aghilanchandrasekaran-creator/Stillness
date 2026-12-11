@@ -9,18 +9,31 @@ import androidx.lifecycle.viewModelScope
 import com.example.StillnessApplication
 import com.example.data.local.BreakHistoryEntity
 import com.example.data.local.MonitoredAppEntity
+import com.example.data.local.WebBlockMode
+import com.example.data.local.WebRuleEntity
 import com.example.data.preferences.AppAccentPalette
 import com.example.data.preferences.AppThemeMode
 import com.example.data.preferences.WellnessSettings
 import com.example.data.preferences.WellnessSettingsRepository
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.WellnessRepository
+import androidx.fragment.app.FragmentActivity
 import com.example.domain.AnalyticsSummary
+import com.example.domain.BrandReliabilityGuide
+import com.example.domain.DeviceAdminManager
+import com.example.domain.DeviceInfo
+import com.example.domain.EmergencyAuthHelper
 import com.example.domain.LiveMonitorState
+import com.example.domain.ManufacturerCompat
 import com.example.domain.PermissionChecker
 import com.example.domain.PermissionStatus
 import com.example.domain.SessionMonitorCoordinator
+import com.example.domain.WebLiveState
+import com.example.domain.WebMonitorCoordinator
+import com.example.domain.WebRuleParser
 import com.example.service.FocusMonitorService
+import com.example.service.WatchdogScheduler
+import com.example.service.WebGuardVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,10 +61,28 @@ data class WellnessUiState(
     val showOnlySelected: Boolean = false,
     val todayBreaks: List<BreakHistoryEntity> = emptyList(),
     val recentBreaks: List<BreakHistoryEntity> = emptyList(),
-    val permissionStatus: PermissionStatus = PermissionStatus()
+    val permissionStatus: PermissionStatus = PermissionStatus(),
+    val deviceInfo: DeviceInfo = ManufacturerCompat.getDeviceInfo(),
+    val brandGuide: BrandReliabilityGuide = ManufacturerCompat.getGuide(),
+    val isWebBreakActive: Boolean = false
 ) {
     val isSettingsLocked: Boolean
-        get() = liveState.isOnBreak && settings.lockSettingsDuringBreak
+        get() = (liveState.isOnBreak || isWebBreakActive) && settings.lockSettingsDuringBreak
+}
+
+@Immutable
+data class WebUiState(
+    val isWebGuardEnabled: Boolean = false,
+    val isVpnConsentGranted: Boolean = false,
+    val webSessionLimitMinutes: Int = 15,
+    val webBreakDurationMinutes: Int = 5,
+    val lockSettingsDuringBreak: Boolean = true,
+    val reminderMessage: String = WellnessSettings.DEFAULT_REMINDER_MESSAGE,
+    val webLiveState: WebLiveState = WebLiveState(),
+    val webRules: List<WebRuleEntity> = emptyList()
+) {
+    val isWebSettingsLocked: Boolean
+        get() = webLiveState.isOnWebBreak && lockSettingsDuringBreak
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -59,7 +90,8 @@ class WellnessViewModel(
     application: Application,
     private val settingsRepository: WellnessSettingsRepository,
     private val wellnessRepository: WellnessRepository,
-    private val coordinator: SessionMonitorCoordinator
+    private val coordinator: SessionMonitorCoordinator,
+    private val webCoordinator: WebMonitorCoordinator
 ) : AndroidViewModel(application) {
 
     private val installedAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
@@ -67,6 +99,7 @@ class WellnessViewModel(
     private val searchQueryFlow = MutableStateFlow("")
     private val showOnlySelectedFlow = MutableStateFlow(false)
     private val permissionStatusFlow = MutableStateFlow(PermissionChecker.checkAll(application))
+    private val vpnConsentGrantedFlow = MutableStateFlow(WebGuardVpnService.isVpnConsentGranted(application))
     private val analyticsRefreshFlow = MutableStateFlow(0L)
 
     val themeConfig: StateFlow<Pair<AppThemeMode, AppAccentPalette>> = settingsRepository.settingsFlow
@@ -126,7 +159,8 @@ class WellnessViewModel(
         showOnlySelectedFlow,
         wellnessRepository.observeTodayBreaks(),
         wellnessRepository.observeRecentBreaks(),
-        permissionStatusFlow
+        permissionStatusFlow,
+        webCoordinator.webLiveState.map { it.isOnWebBreak }.distinctUntilChanged()
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         WellnessUiState(
@@ -140,7 +174,8 @@ class WellnessViewModel(
             showOnlySelected = values[7] as Boolean,
             todayBreaks = values[8] as List<BreakHistoryEntity>,
             recentBreaks = values[9] as List<BreakHistoryEntity>,
-            permissionStatus = values[10] as PermissionStatus
+            permissionStatus = values[10] as PermissionStatus,
+            isWebBreakActive = values[11] as Boolean
         )
     }.stateIn(
         scope = viewModelScope,
@@ -180,6 +215,30 @@ class WellnessViewModel(
         initialValue = AnalyticsSummary(usageStatsGranted = PermissionChecker.checkAll(application).usageStatsEnabled)
     )
 
+    val webUiState: StateFlow<WebUiState> = combine(
+        settingsRepository.settingsFlow,
+        webCoordinator.webLiveState,
+        wellnessRepository.observeAllWebRules(),
+        vpnConsentGrantedFlow
+    ) { settings, live, rules, vpnGranted ->
+        WebUiState(
+            isWebGuardEnabled = settings.isWebGuardEnabled,
+            isVpnConsentGranted = vpnGranted,
+            webSessionLimitMinutes = settings.webSessionLimitMinutes,
+            webBreakDurationMinutes = settings.webBreakDurationMinutes,
+            lockSettingsDuringBreak = settings.lockSettingsDuringBreak,
+            reminderMessage = settings.reminderMessage,
+            webLiveState = live,
+            webRules = rules
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = WebUiState(
+            isVpnConsentGranted = WebGuardVpnService.isVpnConsentGranted(application)
+        )
+    )
+
     private data class AnalyticsInputs(
         val monitoredApps: List<MonitoredAppEntity>,
         val sessionsLast7Days: List<com.example.data.local.UsageSessionEntity>,
@@ -194,15 +253,18 @@ class WellnessViewModel(
             val savedSettings = settingsRepository.settingsFlow.first()
             com.example.domain.LauncherIconManager.scheduleIfOutOfSync(getApplication(), savedSettings.accentPalette)
             FocusMonitorService.syncState(getApplication(), savedSettings.isMonitoringEnabled)
+            WebGuardVpnService.syncState(getApplication(), savedSettings.isWebGuardEnabled)
         }
     }
 
     fun refreshPermissions() {
         permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
+        vpnConsentGrantedFlow.value = WebGuardVpnService.isVpnConsentGranted(getApplication())
         analyticsRefreshFlow.value += 1L
         viewModelScope.launch {
-            val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
-            FocusMonitorService.syncState(getApplication(), isMonitoring)
+            val saved = settingsRepository.settingsFlow.first()
+            FocusMonitorService.syncState(getApplication(), saved.isMonitoringEnabled)
+            WebGuardVpnService.syncState(getApplication(), saved.isWebGuardEnabled)
         }
     }
 
@@ -210,8 +272,123 @@ class WellnessViewModel(
         viewModelScope.launch {
             val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
             FocusMonitorService.syncState(getApplication(), isMonitoring)
+            WatchdogScheduler.scheduleJob(getApplication())
             permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
         }
+    }
+
+    fun openManufacturerSettings(context: android.content.Context) {
+        ManufacturerCompat.openManufacturerSettings(context)
+        refreshPermissions()
+    }
+
+    fun requestBatteryOptimization(context: android.content.Context) {
+        ManufacturerCompat.requestIgnoreBatteryOptimizations(context)
+        refreshPermissions()
+    }
+
+    fun triggerWatchdogPing(context: android.content.Context) {
+        WatchdogScheduler.scheduleJob(context)
+        FocusMonitorService.scheduleWatchdog(context, 1000L)
+        refreshPermissions()
+    }
+
+    fun openDeviceAdminActivation(context: android.content.Context) {
+        val intent = DeviceAdminManager.createAddAdminIntent(context)
+        runCatching { context.startActivity(intent) }
+        refreshPermissions()
+    }
+
+    fun removeDeviceAdminWithAuth(activity: FragmentActivity, onResult: (Boolean, String) -> Unit) {
+        val state = uiState.value
+        if (state.liveState.isOnBreak || state.liveState.isDailyOpenLimitLocked || state.isWebBreakActive) {
+            onResult(false, "Anti-uninstall guard cannot be deactivated during an active break.")
+            return
+        }
+        EmergencyAuthHelper.authenticate(
+            activity = activity,
+            title = "Deactivate Anti-Uninstall Guard",
+            subtitle = "Verify fingerprint or device PIN to remove device admin protection",
+            onSuccess = {
+                val removed = DeviceAdminManager.removeDeviceAdmin(activity)
+                refreshPermissions()
+                if (removed) {
+                    onResult(true, "Device administrator deactivated.")
+                } else {
+                    onResult(false, "Could not remove device administrator.")
+                }
+            },
+            onError = { err ->
+                onResult(false, err)
+            }
+        )
+    }
+
+    fun setWebGuardEnabled(enabled: Boolean) {
+        if (!enabled && webUiState.value.isWebSettingsLocked) return
+        viewModelScope.launch {
+            vpnConsentGrantedFlow.value = WebGuardVpnService.isVpnConsentGranted(getApplication())
+            settingsRepository.setWebGuardEnabled(enabled)
+            WebGuardVpnService.syncState(getApplication(), enabled)
+        }
+    }
+
+    fun onVpnConsentResult(granted: Boolean) {
+        vpnConsentGrantedFlow.value = granted || WebGuardVpnService.isVpnConsentGranted(getApplication())
+        if (vpnConsentGrantedFlow.value) {
+            setWebGuardEnabled(true)
+        }
+    }
+
+    fun addWebRule(rawUrlOrDomain: String, mode: WebBlockMode): Boolean {
+        val parsed = WebRuleParser.parse(rawUrlOrDomain) ?: return false
+        viewModelScope.launch {
+            wellnessRepository.addOrUpdateWebRule(parsed, mode)
+        }
+        return true
+    }
+
+    fun toggleWebRuleEnabled(domain: String, enabled: Boolean) {
+        if (!enabled && webUiState.value.isWebSettingsLocked) return
+        viewModelScope.launch {
+            wellnessRepository.setWebRuleEnabled(domain, enabled)
+        }
+    }
+
+    fun updateWebRuleMode(domain: String, mode: WebBlockMode) {
+        if (webUiState.value.isWebSettingsLocked) return
+        viewModelScope.launch {
+            wellnessRepository.setWebRuleMode(domain, mode)
+        }
+    }
+
+    fun deleteWebRule(domain: String) {
+        if (webUiState.value.isWebSettingsLocked) return
+        viewModelScope.launch {
+            wellnessRepository.deleteWebRule(domain)
+        }
+    }
+
+    fun updateWebSessionLimit(minutes: Int) {
+        if (webUiState.value.isWebSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setWebSessionLimitMinutes(minutes)
+        }
+    }
+
+    fun updateWebBreakDuration(minutes: Int) {
+        if (webUiState.value.isWebSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setWebBreakDurationMinutes(minutes)
+        }
+    }
+
+    fun startManualWebSession(rule: WebRuleEntity) {
+        webCoordinator.startManualWebSession(rule)
+    }
+
+    fun stopActiveWebSession() {
+        webCoordinator.stopActiveWebSession()
     }
 
     fun refreshAnalytics() {
@@ -373,7 +550,8 @@ class WellnessViewModel(
                 application = app,
                 settingsRepository = app.settingsRepository,
                 wellnessRepository = app.wellnessRepository,
-                coordinator = app.coordinator
+                coordinator = app.coordinator,
+                webCoordinator = app.webCoordinator
             ) as T
         }
     }

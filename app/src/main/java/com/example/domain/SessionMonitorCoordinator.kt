@@ -131,13 +131,23 @@ class SessionMonitorCoordinator(
             overlayController.dismissOverlay()
         }
 
-        // Check active strict break cooldown first
+        // Check active strict break cooldown first (app or web break)
         val now = System.currentTimeMillis()
-        if (settings.breakEndTimestampMillis > now) {
-            if (monitored != null) {
+        val isAppBreakActive = settings.breakEndTimestampMillis > now
+        val isWebBreakActive = settings.webBreakEndTimestampMillis > now
+
+        if (isAppBreakActive || isWebBreakActive) {
+            if (isAppBreakActive && monitored != null) {
                 enforceStrictBreakLock(monitored.appName)
+                return
             }
-            return
+            if (settings.lockSettingsDuringBreak && SettingsGuardHelper.isGuardedSettingsPackage(packageName)) {
+                enforceStrictBreakLock("Device Settings & App Protection")
+                return
+            }
+            if (isAppBreakActive) {
+                return
+            }
         }
 
         if (!settings.isMonitoringEnabled) {
@@ -291,8 +301,8 @@ class SessionMonitorCoordinator(
                     enforceStrictBreakLock(monitoredAppsMap[fgPkg]?.appName ?: "")
                 }
                 publishSnapshot()
+                return
             }
-            return
         }
 
         // 2. If monitoring disabled, ensure clean state
@@ -409,10 +419,19 @@ class SessionMonitorCoordinator(
 
     private fun enforceStrictBreakLock(attemptedAppName: String) {
         val settings = currentSettings
-        val remainingMillis = (settings.breakEndTimestampMillis - System.currentTimeMillis()).coerceAtLeast(1000L)
+        val now = System.currentTimeMillis()
+        val isAppBreak = settings.breakEndTimestampMillis > now
+        val targetEnd = if (isAppBreak) settings.breakEndTimestampMillis else settings.webBreakEndTimestampMillis
+        val snapshotSec = if (isAppBreak) {
+            settings.breakDurationSnapshotSeconds
+        } else {
+            settings.webBreakDurationSnapshotSeconds
+        }
+        val remainingMillis = (targetEnd - now).coerceAtLeast(1000L)
         val remainingSec = ceil(remainingMillis / 1000.0).toInt()
-        val totalSec = settings.breakDurationSnapshotSeconds.coerceAtLeast(remainingSec)
-        val displayApp = attemptedAppName.ifBlank { settings.lastBrokenAppName }
+        val totalSec = snapshotSec.coerceAtLeast(remainingSec)
+        val fallbackLabel = if (isAppBreak) settings.lastBrokenAppName else settings.lastBrokenWebLabel
+        val displayApp = attemptedAppName.ifBlank { fallbackLabel }
 
         enforceBreakPresentation(
             appName = displayApp,

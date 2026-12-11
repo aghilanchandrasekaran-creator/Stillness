@@ -46,6 +46,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,10 +99,14 @@ fun AppsPickerScreen(
     val collapseAnim = remember { Animatable(0f) }
     val collapseRange = remember { CollapseRangeHolder() }
 
-    val forceExpanded = state.searchQuery.isNotEmpty() ||
-        state.isLoadingApps ||
-        filteredApps.isEmpty() ||
-        (!listState.canScrollForward && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0)
+    val forceExpanded by remember(state.searchQuery, state.isLoadingApps, filteredApps.isEmpty()) {
+        derivedStateOf {
+            state.searchQuery.isNotEmpty() ||
+                state.isLoadingApps ||
+                filteredApps.isEmpty() ||
+                (!listState.canScrollForward && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0)
+        }
+    }
 
     LaunchedEffect(forceExpanded) {
         if (forceExpanded && collapseOffsetState.floatValue > 0f) {

@@ -16,7 +16,9 @@ data class PermissionStatus(
     val usageStatsEnabled: Boolean = false,
     val overlayEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true,
-    val batteryOptimizationIgnored: Boolean = true
+    val batteryOptimizationIgnored: Boolean = true,
+    val jobSchedulerActive: Boolean = false,
+    val deviceAdminActive: Boolean = false
 ) {
     val allCoreGranted: Boolean
         get() = usageStatsEnabled && overlayEnabled && notificationsEnabled
@@ -28,7 +30,9 @@ object PermissionChecker {
             usageStatsEnabled = isUsageStatsGranted(context),
             overlayEnabled = Settings.canDrawOverlays(context),
             notificationsEnabled = isNotificationsGranted(context),
-            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context)
+            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
+            jobSchedulerActive = com.example.service.WatchdogScheduler.isJobScheduled(context),
+            deviceAdminActive = DeviceAdminManager.isDeviceAdminActive(context)
         )
     }
 

@@ -4,7 +4,8 @@ package com.example.service
  * Tracks the currently active foreground app across UsageStatsManager polling windows.
  * Handles silent intervals (long videos/reels with zero new Activity events),
  * intra-app Activity transitions (Activity A pauses -> Activity B resumes -> Activity A stops),
- * transient SystemUI overlays, and long-session restarts.
+ * transient SystemUI overlays, delayed UsageEvents via UsageStats reconciliation,
+ * and long-session restarts.
  */
 class ForegroundEventTracker {
 
@@ -22,6 +23,8 @@ class ForegroundEventTracker {
     )
 
     companion object {
+        private const val RECENT_FALLBACK_MAX_AGE_MS = 15_000L
+
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",
             "android"
@@ -31,7 +34,8 @@ class ForegroundEventTracker {
     var activePackage: String? = null
         private set
     private var activeClass: String? = null
-    private var lastTransitionTimestampMillis: Long = 0L
+    var lastTransitionTimestampMillis: Long = 0L
+        private set
 
     fun reset() {
         activePackage = null
@@ -72,10 +76,35 @@ class ForegroundEventTracker {
     }
 
     fun applyFallbackIfEmpty(fallbackPackage: String?, nowMillis: Long) {
-        if (activePackage == null && fallbackPackage != null && fallbackPackage !in IGNORED_PACKAGES) {
+        applyRecentStatsFallbackIfNeeded(
+            fallbackPackage = fallbackPackage,
+            fallbackLastTimeUsedMillis = nowMillis,
+            nowMillis = nowMillis,
+            isInitialOrStale = true
+        )
+    }
+
+    fun applyRecentStatsFallbackIfNeeded(
+        fallbackPackage: String?,
+        fallbackLastTimeUsedMillis: Long,
+        nowMillis: Long,
+        isInitialOrStale: Boolean
+    ) {
+        if (activePackage != null || fallbackPackage == null || fallbackPackage in IGNORED_PACKAGES) {
+            return
+        }
+        val clampedUsedAt = fallbackLastTimeUsedMillis.coerceAtMost(nowMillis)
+        if (isInitialOrStale) {
             activePackage = fallbackPackage
             activeClass = null
-            lastTransitionTimestampMillis = nowMillis
+            lastTransitionTimestampMillis = clampedUsedAt
+        } else if (
+            clampedUsedAt > lastTransitionTimestampMillis &&
+            (nowMillis - clampedUsedAt) <= RECENT_FALLBACK_MAX_AGE_MS
+        ) {
+            activePackage = fallbackPackage
+            activeClass = null
+            lastTransitionTimestampMillis = clampedUsedAt
         }
     }
 }

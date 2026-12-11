@@ -4,9 +4,12 @@
 
     <string name="focus_guard_service_title">Stillness Focus Guard active</string>
     <string name="focus_guard_service_text">Monitoring selected apps privately on-device via Usage Access.</string>
+    <string name="web_shield_service_title">Stillness Web Shield active</string>
+    <string name="web_shield_service_text">Filtering blocked and timed websites privately on-device via local DNS.</string>
 
     <string name="nav_dashboard">Focus</string>
     <string name="nav_apps">Apps</string>
+    <string name="nav_web">Web</string>
     <string name="nav_analytics">Analytics</string>
     <string name="nav_settings">Settings</string>
 
@@ -23,4 +26,8 @@
     <string name="cd_lock_badge">Strict cooldown lock active</string>
     <string name="resume_guard_notification_title">Stillness Focus Guard paused by system</string>
     <string name="resume_guard_notification_text">Tap to resume background app monitoring and allow Unrestricted Battery.</string>
+
+    <!-- Strict Break and Anti-Uninstall Device Admin -->
+    <string name="device_admin_label">Stillness Strict Focus Guard</string>
+    <string name="device_admin_description">Prevents uninstalling or force-stopping Stillness while an eye-rest break is active.</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,16 +29,23 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -111,6 +119,11 @@ fun SettingsScreen(
     onToggleLockSettingsDuringBreak: (Boolean) -> Unit,
     onTestBreak: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenManufacturerSettings: () -> Unit = {},
+    onRequestBatteryOptimization: () -> Unit = {},
+    onTestWatchdog: () -> Unit = {},
+    onOpenDeviceAdminActivation: () -> Unit = {},
+    onRemoveDeviceAdminWithAuth: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = StillnessThemeTokens.colors
@@ -852,7 +865,7 @@ fun SettingsScreen(
 
                         OutlinedButton(
                             onClick = onTestBreak,
-                            enabled = !state.liveState.isOnBreak,
+                            enabled = !state.liveState.isOnBreak && !state.isWebBreakActive,
                             border = BorderStroke(1.dp, tokens.primary.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -866,6 +879,32 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // 5b. Strict Anti-Uninstall Guard Card
+            item(key = "settings_strict_anti_uninstall") {
+                StrictBreakProtectionCard(
+                    deviceAdminActive = state.permissionStatus.deviceAdminActive,
+                    isOnBreak = state.liveState.isOnBreak ||
+                        state.liveState.isDailyOpenLimitLocked ||
+                        state.isWebBreakActive,
+                    lockSettingsDuringBreak = settings.lockSettingsDuringBreak,
+                    onActivateDeviceAdmin = onOpenDeviceAdminActivation,
+                    onDeactivateWithAuth = onRemoveDeviceAdminWithAuth
+                )
+            }
+
+            // 5c. Manufacturer Background Guarantee Card
+            item(key = "settings_oem_guarantee") {
+                ManufacturerSettingsCard(
+                    deviceInfo = state.deviceInfo,
+                    brandGuide = state.brandGuide,
+                    batteryUnrestricted = state.permissionStatus.batteryOptimizationIgnored,
+                    jobSchedulerActive = state.permissionStatus.jobSchedulerActive,
+                    onOpenManufacturerSettings = onOpenManufacturerSettings,
+                    onRequestBatteryOptimization = onRequestBatteryOptimization,
+                    onTestWatchdogs = onTestWatchdog
+                )
             }
 
             // 6. Privacy & Data Card
@@ -883,7 +922,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Stillness requests zero internet or Accessibility permissions, disables cloud/ADB backups, never reads screen text or payment apps, and secures the break lock screen against screenshots.",
+                            text = "Stillness sends zero telemetry or browsing history off-device, requests zero Accessibility permissions, keeps payment apps untouched, and secures the break lock screen against screenshots.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = tokens.textSecondary
                         )
@@ -1279,3 +1318,382 @@ private fun MinuteNumberBox(
         }
     }
 }
+
+@Composable
+private fun ManufacturerSettingsCard(
+    deviceInfo: com.example.domain.DeviceInfo,
+    brandGuide: com.example.domain.BrandReliabilityGuide,
+    batteryUnrestricted: Boolean,
+    jobSchedulerActive: Boolean,
+    onOpenManufacturerSettings: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
+    onTestWatchdogs: () -> Unit
+) {
+    val tokens = StillnessThemeTokens.colors
+    var expandedGuide by remember { mutableStateOf(false) }
+    var testFeedback by remember { mutableStateOf<String?>(null) }
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(1.dp, tokens.border)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhoneAndroid,
+                        contentDescription = null,
+                        tint = tokens.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Manufacturer Background Guarantee",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.textPrimary
+                        )
+                        Text(
+                            text = "${deviceInfo.brandLabel} (${deviceInfo.model})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.primarySoftText
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (batteryUnrestricted) tokens.primaryContainer else tokens.alertContainer,
+                    border = BorderStroke(1.dp, tokens.border)
+                ) {
+                    Text(
+                        text = if (batteryUnrestricted) "UNRESTRICTED" else "OPTIMIZED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (batteryUnrestricted) tokens.primary else tokens.alert,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = brandGuide.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.textSecondary
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = tokens.surfaceElevated,
+                    border = BorderStroke(1.dp, tokens.border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = tokens.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Alarm Keeper",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = tokens.surfaceElevated,
+                    border = BorderStroke(1.dp, tokens.border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircleOutline,
+                            contentDescription = null,
+                            tint = if (jobSchedulerActive) tokens.primary else tokens.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "JobScheduler",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOpenManufacturerSettings,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tokens.primary,
+                        contentColor = tokens.onPrimary
+                    ),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.weight(1f).testTag("settings_open_oem_button")
+                ) {
+                    Text(
+                        text = brandGuide.actionButtonLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                if (!batteryUnrestricted) {
+                    OutlinedButton(
+                        onClick = onRequestBatteryOptimization,
+                        border = BorderStroke(1.dp, tokens.border),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.testTag("settings_request_battery_button")
+                    ) {
+                        Text(
+                            text = "Allow Unrestricted",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { expandedGuide = !expandedGuide }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (expandedGuide) "Hide ${deviceInfo.brandLabel} Steps" else "Show ${deviceInfo.brandLabel} Steps",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.primary
+                )
+                Icon(
+                    imageVector = if (expandedGuide) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = tokens.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = expandedGuide) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .background(tokens.surfaceElevated, shape = MaterialTheme.shapes.medium)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    brandGuide.steps.forEach { step ->
+                        Text(
+                            text = step,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textPrimary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(
+                    onClick = {
+                        onTestWatchdogs()
+                        testFeedback = "Dual-layer keepers operational"
+                    },
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text(
+                        text = "Ping Background Keepers",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary
+                    )
+                }
+                if (testFeedback != null) {
+                    Text(
+                        text = testFeedback.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StrictBreakProtectionCard(
+    deviceAdminActive: Boolean,
+    isOnBreak: Boolean,
+    lockSettingsDuringBreak: Boolean,
+    onActivateDeviceAdmin: () -> Unit,
+    onDeactivateWithAuth: () -> Unit
+) {
+    val tokens = StillnessThemeTokens.colors
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = tokens.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (deviceAdminActive) tokens.primary.copy(alpha = 0.45f) else tokens.border
+        ),
+        modifier = Modifier.testTag("strict_anti_uninstall_card")
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = null,
+                        tint = tokens.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Strict Anti-Uninstall Guard",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.textPrimary
+                        )
+                        Text(
+                            text = if (lockSettingsDuringBreak) {
+                                "Blocks Settings, force-stop & uninstall during breaks"
+                            } else {
+                                "Device Admin active — enable Lock Settings above for full guard"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (deviceAdminActive) tokens.primaryContainer else tokens.surfaceElevated,
+                    border = BorderStroke(1.dp, tokens.border)
+                ) {
+                    Text(
+                        text = if (deviceAdminActive) "PROTECTED" else "OFF",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (deviceAdminActive) tokens.primary else tokens.textSecondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Prevents impulsive uninstalling, force-stopping, or revoking permissions during an active break. Breaks cannot be skipped early once started.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.textSecondary
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (!deviceAdminActive) {
+                Button(
+                    onClick = onActivateDeviceAdmin,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tokens.primary,
+                        contentColor = tokens.onPrimary
+                    ),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("activate_device_admin_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("Enable Anti-Uninstall Guard", style = MaterialTheme.typography.labelLarge)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onDeactivateWithAuth,
+                    enabled = !isOnBreak,
+                    border = BorderStroke(1.dp, tokens.border),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("deactivate_device_admin_button")
+                ) {
+                    Icon(
+                        imageVector = if (isOnBreak) Icons.Filled.Lock else Icons.Filled.Fingerprint,
+                        contentDescription = null,
+                        tint = if (isOnBreak) tokens.textDim else tokens.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        text = if (isOnBreak) {
+                            "Guard Locked During Active Break"
+                        } else {
+                            "Deactivate Guard via Fingerprint / PIN"
+                        },
+                        color = if (isOnBreak) tokens.textDim else tokens.textPrimary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+

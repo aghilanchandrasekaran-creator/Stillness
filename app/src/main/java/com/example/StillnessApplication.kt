@@ -8,9 +8,11 @@ import com.example.data.preferences.WellnessSettingsRepository
 import com.example.data.repository.WellnessRepository
 import com.example.domain.LauncherIconManager
 import com.example.domain.SessionMonitorCoordinator
+import com.example.domain.WebMonitorCoordinator
 import com.example.service.BreakOverlayController
 import com.example.service.FocusMonitorService
 import com.example.service.NotificationHelper
+import com.example.service.WebGuardVpnService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,7 +30,8 @@ class StillnessApplication : Application() {
             context = this,
             monitoredAppDao = database.monitoredAppDao(),
             breakHistoryDao = database.breakHistoryDao(),
-            usageSessionDao = database.usageSessionDao()
+            usageSessionDao = database.usageSessionDao(),
+            webRuleDao = database.webRuleDao()
         )
     }
     val notificationHelper: NotificationHelper by lazy { NotificationHelper(this) }
@@ -42,20 +45,42 @@ class StillnessApplication : Application() {
             overlayController = overlayController
         )
     }
+    val webCoordinator: WebMonitorCoordinator by lazy {
+        WebMonitorCoordinator(
+            context = this,
+            settingsRepository = settingsRepository,
+            wellnessRepository = wellnessRepository,
+            notificationHelper = notificationHelper,
+            overlayController = overlayController
+        )
+    }
 
     private var startedActivityCount = 0
     private var isChangingConfigurations = false
 
     override fun onCreate() {
         super.onCreate()
-        // Touch coordinator on startup so break cooldowns survive restarts
+        // Touch coordinators on startup so break cooldowns survive restarts
         coordinator
+        webCoordinator
+
+        // Multi-tier OEM background keeper: schedule persistent JobScheduler watchdog
+        com.example.service.WatchdogScheduler.scheduleJob(this)
 
         appScope.launch {
-            val enabled = runCatching {
-                settingsRepository.settingsFlow.first().isMonitoringEnabled
-            }.getOrDefault(true)
-            FocusMonitorService.syncStateFromBackground(this@StillnessApplication, enabled)
+            kotlinx.coroutines.delay(400L)
+            val saved = runCatching {
+                settingsRepository.settingsFlow.first()
+            }.getOrNull()
+            val monitoring = saved?.isMonitoringEnabled ?: true
+            if (startedActivityCount > 0) {
+                FocusMonitorService.syncState(this@StillnessApplication, monitoring)
+            } else {
+                FocusMonitorService.syncStateFromBackground(this@StillnessApplication, monitoring)
+            }
+            if (saved?.isWebGuardEnabled == true) {
+                WebGuardVpnService.syncState(this@StillnessApplication, true)
+            }
         }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
