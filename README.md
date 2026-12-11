@@ -113,7 +113,6 @@ Usage Access and overlay permissions are sensitive Android permissions. Only ins
 
 Stillness currently does not:
 
-- Block websites, browser tabs, or individual content inside an app.
 - Provide an iOS version.
 - Provide cloud sync or multi-device synchronization.
 - Prevent a user from uninstalling the app, force-stopping it, or revoking its permissions.
