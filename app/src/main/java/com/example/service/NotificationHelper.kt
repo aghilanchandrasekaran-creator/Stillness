@@ -27,6 +27,7 @@ class NotificationHelper(private val context: Context) {
         const val MONITOR_NOTIFICATION_ID = 4001
         const val BREAK_NOTIFICATION_ID = 4002
         const val SERVICE_NOTIFICATION_ID = 4003
+        const val RESUME_GUARD_NOTIFICATION_ID = 4004
     }
 
     init {
@@ -217,6 +218,38 @@ class NotificationHelper(private val context: Context) {
             NotificationManagerCompat.from(context).notify(BREAK_NOTIFICATION_ID, builder.build())
         } catch (_: SecurityException) {
         }
+    }
+
+    fun sendResumeGuardNotification() {
+        if (!canNotify()) return
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            4,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_BREAK_ID)
+            .setSmallIcon(R.drawable.ic_stat_stillness)
+            .setContentTitle(context.getString(R.string.resume_guard_notification_title))
+            .setContentText(context.getString(R.string.resume_guard_notification_text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setContentIntent(openAppIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(RESUME_GUARD_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun clearResumeGuardNotification() {
+        NotificationManagerCompat.from(context).cancel(RESUME_GUARD_NOTIFICATION_ID)
     }
 
     private fun triggerGentleVibration() {

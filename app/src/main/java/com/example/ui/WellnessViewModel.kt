@@ -206,6 +206,14 @@ class WellnessViewModel(
         }
     }
 
+    fun restartGuardService() {
+        viewModelScope.launch {
+            val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
+            FocusMonitorService.syncState(getApplication(), isMonitoring)
+            permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
+        }
+    }
+
     fun refreshAnalytics() {
         analyticsRefreshFlow.value += 1L
     }

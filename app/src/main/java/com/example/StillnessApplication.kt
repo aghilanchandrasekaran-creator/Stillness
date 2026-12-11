@@ -9,9 +9,17 @@ import com.example.data.repository.WellnessRepository
 import com.example.domain.LauncherIconManager
 import com.example.domain.SessionMonitorCoordinator
 import com.example.service.BreakOverlayController
+import com.example.service.FocusMonitorService
 import com.example.service.NotificationHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class StillnessApplication : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val settingsRepository: WellnessSettingsRepository by lazy { WellnessSettingsRepository(this) }
@@ -42,6 +50,13 @@ class StillnessApplication : Application() {
         super.onCreate()
         // Touch coordinator on startup so break cooldowns survive restarts
         coordinator
+
+        appScope.launch {
+            val enabled = runCatching {
+                settingsRepository.settingsFlow.first().isMonitoringEnabled
+            }.getOrDefault(true)
+            FocusMonitorService.syncStateFromBackground(this@StillnessApplication, enabled)
+        }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

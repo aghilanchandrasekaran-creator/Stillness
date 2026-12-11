@@ -33,8 +33,10 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.QueryStats
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveRedEye
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,6 +86,8 @@ fun DashboardScreen(
     onNavigateToSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onRestartGuardService: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenBreakLockScreen: () -> Unit,
     modifier: Modifier = Modifier
@@ -110,7 +114,8 @@ fun DashboardScreen(
             item {
                 WellnessHeroCard(
                     isMonitoringEnabled = settings.isMonitoringEnabled,
-                    isServiceConnected = perms.usageStatsEnabled,
+                    hasUsageAccess = perms.usageStatsEnabled,
+                    isServiceConnected = live.isServiceConnected,
                     isOnBreak = live.isOnBreak,
                     monitoredCount = state.monitoredApps.size,
                     sessionLimitMinutes = settings.sessionLimitMinutes,
@@ -135,7 +140,10 @@ fun DashboardScreen(
                         elapsedSeconds = live.elapsedSeconds,
                         limitSeconds = live.sessionLimitSeconds,
                         breakMinutes = settings.breakDurationMinutes,
-                        isGuardReady = perms.usageStatsEnabled && settings.isMonitoringEnabled && state.monitoredApps.isNotEmpty(),
+                        isGuardReady = perms.usageStatsEnabled &&
+                            live.isServiceConnected &&
+                            settings.isMonitoringEnabled &&
+                            state.monitoredApps.isNotEmpty(),
                         onCustomizeTimers = onNavigateToSettings
                     )
                 }
@@ -151,6 +159,20 @@ fun DashboardScreen(
                         onOpenUsageStats = onOpenUsageSettings,
                         onOpenOverlay = onOpenOverlaySettings,
                         onRequestNotifications = onRequestNotificationPermission
+                    )
+                }
+            }
+
+            // 3b. Background Reliability Card (when battery optimization or background kill threatens monitoring)
+            item {
+                val serviceOffline = settings.isMonitoringEnabled && perms.usageStatsEnabled && !live.isServiceConnected
+                val showReliability = perms.allCoreGranted && (!perms.batteryOptimizationIgnored || serviceOffline)
+                AnimatedVisibility(visible = showReliability) {
+                    BackgroundReliabilityCard(
+                        serviceOffline = serviceOffline,
+                        batteryUnrestricted = perms.batteryOptimizationIgnored,
+                        onRestartGuard = onRestartGuardService,
+                        onOpenBatterySettings = onOpenBatterySettings
                     )
                 }
             }
@@ -314,6 +336,7 @@ fun DashboardScreen(
 @Composable
 private fun WellnessHeroCard(
     isMonitoringEnabled: Boolean,
+    hasUsageAccess: Boolean,
     isServiceConnected: Boolean,
     isOnBreak: Boolean,
     monitoredCount: Int,
@@ -355,12 +378,15 @@ private fun WellnessHeroCard(
 
                 val statusLabel = when {
                     isOnBreak -> "COOLDOWN LOCK"
-                    isMonitoringEnabled && isServiceConnected && monitoredCount > 0 -> "GUARD ACTIVE"
-                    !isServiceConnected -> "SETUP NEEDED"
-                    else -> "PAUSED"
+                    !hasUsageAccess -> "SETUP NEEDED"
+                    !isMonitoringEnabled -> "PAUSED"
+                    !isServiceConnected -> "GUARD STOPPED"
+                    monitoredCount > 0 -> "GUARD ACTIVE"
+                    else -> "SELECT APPS"
                 }
-                val badgeBg = if (isOnBreak) tokens.alertContainer else tokens.primaryContainer
-                val badgeFg = if (isOnBreak) tokens.alert else tokens.primary
+                val isAlertBadge = isOnBreak || !hasUsageAccess || (isMonitoringEnabled && !isServiceConnected)
+                val badgeBg = if (isAlertBadge) tokens.alertContainer else tokens.primaryContainer
+                val badgeFg = if (isAlertBadge) tokens.alert else tokens.primary
 
                 Surface(
                     shape = CircleShape,
@@ -697,6 +723,61 @@ private fun PermissionChecklistCard(
                 onClick = onRequestNotifications,
                 testTag = "perm_notifications_row"
             )
+        }
+    }
+}
+
+@Composable
+private fun BackgroundReliabilityCard(
+    serviceOffline: Boolean,
+    batteryUnrestricted: Boolean,
+    onRestartGuard: () -> Unit,
+    onOpenBatterySettings: () -> Unit
+) {
+    val tokens = StillnessThemeTokens.colors
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = tokens.surfaceElevated),
+        border = BorderStroke(1.dp, tokens.border)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "All-Day Background Reliability",
+                style = MaterialTheme.typography.titleMedium,
+                color = tokens.textPrimary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Prevent Android from sleeping Stillness when watching apps later in the day.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.textSecondary
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (serviceOffline) {
+                PermissionRow(
+                    icon = Icons.Outlined.Refresh,
+                    title = "Background Guard Paused",
+                    subtitle = "Tap to immediately start the background timer monitor",
+                    granted = false,
+                    onClick = onRestartGuard,
+                    testTag = "restart_guard_row"
+                )
+                if (!batteryUnrestricted) {
+                    HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 8.dp))
+                }
+            }
+
+            if (!batteryUnrestricted) {
+                PermissionRow(
+                    icon = Icons.Outlined.BatteryChargingFull,
+                    title = "Allow Unrestricted Battery",
+                    subtitle = "Tap -> App battery usage -> Unrestricted so timers always start",
+                    granted = false,
+                    onClick = onOpenBatterySettings,
+                    testTag = "perm_battery_row"
+                )
+            }
         }
     }
 }

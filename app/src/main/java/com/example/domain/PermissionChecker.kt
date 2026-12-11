@@ -5,6 +5,7 @@ import android.app.AppOpsManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
@@ -14,7 +15,8 @@ import androidx.core.content.ContextCompat
 data class PermissionStatus(
     val usageStatsEnabled: Boolean = false,
     val overlayEnabled: Boolean = false,
-    val notificationsEnabled: Boolean = true
+    val notificationsEnabled: Boolean = true,
+    val batteryOptimizationIgnored: Boolean = true
 ) {
     val allCoreGranted: Boolean
         get() = usageStatsEnabled && overlayEnabled && notificationsEnabled
@@ -25,7 +27,8 @@ object PermissionChecker {
         return PermissionStatus(
             usageStatsEnabled = isUsageStatsGranted(context),
             overlayEnabled = Settings.canDrawOverlays(context),
-            notificationsEnabled = isNotificationsGranted(context)
+            notificationsEnabled = isNotificationsGranted(context),
+            batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context)
         )
     }
 
@@ -58,5 +61,10 @@ object PermissionChecker {
         } else {
             true
         }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(true)
     }
 }

@@ -21,4 +21,6 @@
     <string name="cd_back_button">Navigate back</string>
     <string name="cd_clear_search">Clear search</string>
     <string name="cd_lock_badge">Strict cooldown lock active</string>
+    <string name="resume_guard_notification_title">Stillness Focus Guard paused by system</string>
+    <string name="resume_guard_notification_text">Tap to resume background app monitoring and allow Unrestricted Battery.</string>
 </resources>

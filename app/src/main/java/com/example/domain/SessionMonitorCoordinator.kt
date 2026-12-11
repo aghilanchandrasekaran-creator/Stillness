@@ -2,6 +2,7 @@ package com.example.domain
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import com.example.data.local.MonitoredAppEntity
 import com.example.data.preferences.WellnessSettings
 import com.example.data.preferences.WellnessSettingsRepository
@@ -72,6 +73,9 @@ class SessionMonitorCoordinator(
     private var lastLeftMonitoredAtMillis: Long = 0L
 
     @Volatile
+    private var lastActiveTickElapsedMs: Long = 0L
+
+    @Volatile
     private var isScreenInteractive: Boolean = true
 
     @Volatile
@@ -98,25 +102,32 @@ class SessionMonitorCoordinator(
 
     fun detachService() {
         serviceBridge = null
+        lastActiveTickElapsedMs = 0L
         _liveState.update { it.copy(isServiceConnected = false) }
     }
 
     fun onScreenStateChanged(interactive: Boolean) {
         isScreenInteractive = interactive
-        if (!interactive && trackedAppPackage != null) {
-            lastLeftMonitoredAtMillis = System.currentTimeMillis()
+        if (!interactive) {
+            lastActiveTickElapsedMs = 0L
+            if (trackedAppPackage != null) {
+                lastLeftMonitoredAtMillis = System.currentTimeMillis()
+            }
+        } else if (trackedAppPackage != null) {
+            lastLeftMonitoredAtMillis = 0L
+            lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
         }
     }
 
-    fun onForegroundPackageChanged(packageName: String) {
+    fun onForegroundPackageObserved(packageName: String?) {
         if (packageName == "com.android.systemui") return
 
         val settings = currentSettings
-        val monitored = monitoredAppsMap[packageName]
+        val monitored = if (packageName != null) monitoredAppsMap[packageName] else null
         // Only retain monitored package names in memory; discard unmonitored/payment apps
         currentForegroundPackage = monitored?.packageName
 
-        if (monitored == null && packageName != context.packageName) {
+        if (monitored == null && packageName != null && packageName != context.packageName) {
             overlayController.dismissOverlay()
         }
 
@@ -130,7 +141,9 @@ class SessionMonitorCoordinator(
         }
 
         if (!settings.isMonitoringEnabled) {
-            resetTrackingState()
+            if (trackedAppPackage != null || continuousElapsedSeconds > 0) {
+                resetTrackingState()
+            }
             return
         }
 
@@ -145,6 +158,14 @@ class SessionMonitorCoordinator(
                     maxOpens = settings.maxDailyOpens,
                     settings = settings
                 )
+                return
+            }
+
+            // Fast-path if already actively tracking this exact monitored app
+            if (trackedAppPackage == monitored.packageName && !dailyLimitLockActive) {
+                if (isScreenInteractive && lastActiveTickElapsedMs == 0L) {
+                    lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
+                }
                 return
             }
 
@@ -163,11 +184,13 @@ class SessionMonitorCoordinator(
             trackedAppPackage = monitored.packageName
             trackedAppName = monitored.appName
             lastLeftMonitoredAtMillis = 0L
+            lastActiveTickElapsedMs = if (isScreenInteractive) SystemClock.elapsedRealtime() else 0L
             publishSnapshot()
         } else {
             if (trackedAppPackage != null) {
                 trackedAppPackage = null
                 lastLeftMonitoredAtMillis = now
+                lastActiveTickElapsedMs = 0L
                 publishSnapshot()
             }
         }
@@ -234,7 +257,7 @@ class SessionMonitorCoordinator(
         scope.launch {
             while (isActive) {
                 delay(1000L)
-                tickOneSecond()
+                runCatching { tickOneSecond() }
             }
         }
     }
@@ -274,7 +297,7 @@ class SessionMonitorCoordinator(
 
         // 2. If monitoring disabled, ensure clean state
         if (!settings.isMonitoringEnabled) {
-            if (continuousElapsedSeconds > 0) {
+            if (continuousElapsedSeconds > 0 || trackedAppPackage != null) {
                 resetTrackingState()
             }
             return
@@ -289,8 +312,29 @@ class SessionMonitorCoordinator(
                 return
             }
 
-            continuousElapsedSeconds += 1
-            sessionOwnerElapsedSeconds += 1
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val elapsedStep = if (lastActiveTickElapsedMs <= 0L) {
+                lastActiveTickElapsedMs = nowElapsed
+                1
+            } else {
+                val deltaMs = (nowElapsed - lastActiveTickElapsedMs).coerceAtLeast(0L)
+                if (deltaMs < 700L) {
+                    0
+                } else {
+                    val step = ((deltaMs + 250L) / 1000L).toInt().coerceIn(1, 30)
+                    if (step >= 30) {
+                        lastActiveTickElapsedMs = nowElapsed
+                    } else {
+                        lastActiveTickElapsedMs += step * 1000L
+                    }
+                    step
+                }
+            }
+
+            if (elapsedStep <= 0) return
+
+            continuousElapsedSeconds += elapsedStep
+            sessionOwnerElapsedSeconds += elapsedStep
             val limitSeconds = settings.sessionLimitMinutes * 60
 
             if (settings.showLiveTimerNotification) {
@@ -316,6 +360,7 @@ class SessionMonitorCoordinator(
                 trackedAppPackage = null
                 trackedAppName = null
                 lastLeftMonitoredAtMillis = 0L
+                lastActiveTickElapsedMs = 0L
 
                 notificationHelper.clearLiveTimerNotification()
                 wellnessRepository.recordUsageSession(
@@ -471,6 +516,7 @@ class SessionMonitorCoordinator(
         trackedAppName = null
         continuousElapsedSeconds = 0
         lastLeftMonitoredAtMillis = 0L
+        lastActiveTickElapsedMs = 0L
         notificationHelper.clearLiveTimerNotification()
         publishSnapshot()
     }

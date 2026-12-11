@@ -250,6 +250,8 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onNavigateToSettings = { navigateToTab(StillnessRoutes.ROUTE_SETTINGS) },
                             onOpenOverlaySettings = { openOverlaySettings(context) },
                             onOpenUsageSettings = { openUsageAccessSettings(context) },
+                            onOpenBatterySettings = { openAppBatteryDetails(context) },
+                            onRestartGuardService = viewModel::restartGuardService,
                             onRequestNotificationPermission = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -334,6 +336,16 @@ private fun openUsageAccessSettings(context: Context) {
 private fun openAppNotificationSettings(context: Context) {
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openAppBatteryDetails(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${context.packageName}")
+    ).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
