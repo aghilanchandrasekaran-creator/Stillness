@@ -3,15 +3,18 @@ package com.example.service
 /**
  * Tracks the currently active foreground app across UsageStatsManager polling windows.
  * Handles silent intervals (long videos/reels with zero new Activity events),
- * intra-app Activity transitions (Activity A pauses -> Activity B resumes -> Activity A stops),
- * transient SystemUI overlays, delayed UsageEvents via UsageStats reconciliation,
- * and long-session restarts.
+ * intra-app Activity transitions, transient mid-scroll pauses (debounced + USER_INTERACTION),
+ * dying-task PAUSED events delivered after quick reopen, transient SystemUI overlays,
+ * and UsageStats visibility/recency reconciliation.
  */
 class ForegroundEventTracker {
 
     enum class EventKind {
         RESUMED,
         PAUSED,
+        INTERACTED,
+        SCREEN_ON,
+        SCREEN_OFF,
         OTHER
     }
 
@@ -24,11 +27,99 @@ class ForegroundEventTracker {
 
     companion object {
         private const val RECENT_FALLBACK_MAX_AGE_MS = 15_000L
+        const val PAUSE_CONFIRM_DELAY_MS = 3_000L
+        const val DYING_TASK_PAUSE_GRACE_MS = 1_200L
+        private const val MAX_RECONCILE_GAP_SECONDS = 4 * 60 * 60
 
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",
             "android"
         )
+
+        private fun isInputMethodPackage(packageName: String): Boolean {
+            val lower = packageName.lowercase()
+            return lower.contains("inputmethod") || lower.endsWith(".ime")
+        }
+
+        /**
+         * Estimates uninterrupted interactive seconds that [targetPackage] has currently been
+         * active up to [nowMillis] using chronological [events], ignoring time prior to
+         * [sinceTimestampMillis] and never crediting screen-off time.
+         */
+        fun estimateCurrentStintSeconds(
+            events: Sequence<SampledEvent>,
+            targetPackage: String,
+            nowMillis: Long,
+            sinceTimestampMillis: Long
+        ): Int {
+            var activePkg: String? = null
+            var activeClass: String? = null
+            var lastResumeTs = 0L
+            var stintStartTs = 0L
+            var screenInteractive = true
+
+            for (event in events) {
+                when (event.kind) {
+                    EventKind.SCREEN_OFF -> {
+                        screenInteractive = false
+                        activePkg = null
+                        activeClass = null
+                        stintStartTs = 0L
+                    }
+                    EventKind.SCREEN_ON -> {
+                        screenInteractive = true
+                    }
+                    EventKind.RESUMED -> {
+                        if (event.packageName in IGNORED_PACKAGES) continue
+                        activePkg = event.packageName
+                        activeClass = event.className
+                        lastResumeTs = event.timestampMillis
+                        if (event.packageName == targetPackage && screenInteractive) {
+                            if (stintStartTs == 0L) {
+                                stintStartTs = event.timestampMillis
+                            }
+                        } else {
+                            stintStartTs = 0L
+                        }
+                    }
+                    EventKind.INTERACTED -> {
+                        if (event.packageName in IGNORED_PACKAGES || isInputMethodPackage(event.packageName)) continue
+                        if (event.packageName == targetPackage && screenInteractive) {
+                            activePkg = event.packageName
+                            activeClass = event.className
+                            if (stintStartTs == 0L) {
+                                stintStartTs = event.timestampMillis
+                            }
+                        } else if (event.packageName != targetPackage) {
+                            activePkg = event.packageName
+                            activeClass = event.className
+                            stintStartTs = 0L
+                        }
+                    }
+                    EventKind.PAUSED -> {
+                        if (event.packageName in IGNORED_PACKAGES) continue
+                        if (
+                            event.packageName == activePkg &&
+                            (activeClass == null || event.className == null || event.className == activeClass) &&
+                            (event.timestampMillis - lastResumeTs) > DYING_TASK_PAUSE_GRACE_MS
+                        ) {
+                            activePkg = null
+                            activeClass = null
+                            stintStartTs = 0L
+                        }
+                    }
+                    EventKind.OTHER -> Unit
+                }
+            }
+
+            if (activePkg != targetPackage || !screenInteractive || stintStartTs <= 0L) {
+                return 0
+            }
+            val effectiveStart = maxOf(stintStartTs, sinceTimestampMillis)
+            if (nowMillis <= effectiveStart) return 0
+            return ((nowMillis - effectiveStart) / 1000L).toInt()
+                .coerceIn(0, MAX_RECONCILE_GAP_SECONDS)
+        }
     }
 
     var activePackage: String? = null
@@ -36,42 +127,98 @@ class ForegroundEventTracker {
     private var activeClass: String? = null
     var lastTransitionTimestampMillis: Long = 0L
         private set
+    private var lastResumeTimestampMillis: Long = 0L
+    private var pendingPausePackage: String? = null
+    private var pendingPauseAtMillis: Long = 0L
+
+    val hasPendingPause: Boolean
+        get() = pendingPausePackage != null && pendingPausePackage == activePackage
 
     fun reset() {
         activePackage = null
         activeClass = null
         lastTransitionTimestampMillis = 0L
+        lastResumeTimestampMillis = 0L
+        pendingPausePackage = null
+        pendingPauseAtMillis = 0L
     }
 
-    fun processEvents(events: Sequence<SampledEvent>) {
+    fun processEvents(events: Sequence<SampledEvent>, nowMillis: Long = 0L) {
         for (event in events) {
-            if (event.packageName in IGNORED_PACKAGES) continue
-
             when (event.kind) {
-                EventKind.RESUMED -> {
+                EventKind.SCREEN_OFF -> {
                     if (event.timestampMillis >= lastTransitionTimestampMillis) {
-                        activePackage = event.packageName
-                        activeClass = event.className
+                        activePackage = null
+                        activeClass = null
+                        pendingPausePackage = null
+                        pendingPauseAtMillis = 0L
                         lastTransitionTimestampMillis = event.timestampMillis
                     }
                 }
 
+                EventKind.SCREEN_ON -> Unit
+
+                EventKind.RESUMED -> {
+                    if (event.packageName in IGNORED_PACKAGES) continue
+                    if (event.timestampMillis >= lastTransitionTimestampMillis) {
+                        activePackage = event.packageName
+                        activeClass = event.className
+                        lastTransitionTimestampMillis = event.timestampMillis
+                        lastResumeTimestampMillis = event.timestampMillis
+                        pendingPausePackage = null
+                        pendingPauseAtMillis = 0L
+                    }
+                }
+
+                EventKind.INTERACTED -> {
+                    if (event.packageName in IGNORED_PACKAGES) continue
+                    if (event.timestampMillis >= lastTransitionTimestampMillis) {
+                        if (event.packageName == activePackage) {
+                            // User interaction confirms the current app is still active and cancels stray pauses
+                            pendingPausePackage = null
+                            pendingPauseAtMillis = 0L
+                            lastTransitionTimestampMillis = event.timestampMillis
+                        } else if (!isInputMethodPackage(event.packageName)) {
+                            activePackage = event.packageName
+                            activeClass = event.className
+                            pendingPausePackage = null
+                            pendingPauseAtMillis = 0L
+                            lastTransitionTimestampMillis = event.timestampMillis
+                        }
+                    }
+                }
+
                 EventKind.PAUSED -> {
-                    // Only clear foreground if the currently active activity itself paused
-                    // AFTER its resume timestamp; ignores older activity pauses during intra-app switches.
+                    if (event.packageName in IGNORED_PACKAGES) continue
                     if (
                         event.timestampMillis > lastTransitionTimestampMillis &&
                         event.packageName == activePackage &&
                         (activeClass == null || event.className == null || event.className == activeClass)
                     ) {
-                        activePackage = null
-                        activeClass = null
-                        lastTransitionTimestampMillis = event.timestampMillis
+                        // Ignore a dying task's PAUSED event delivered immediately after reopening the same app
+                        if ((event.timestampMillis - lastResumeTimestampMillis) <= DYING_TASK_PAUSE_GRACE_MS) {
+                            continue
+                        }
+                        pendingPausePackage = event.packageName
+                        pendingPauseAtMillis = event.timestampMillis
                     }
                 }
 
                 EventKind.OTHER -> Unit
             }
+        }
+
+        if (
+            nowMillis > 0L &&
+            pendingPausePackage != null &&
+            pendingPausePackage == activePackage &&
+            (nowMillis - pendingPauseAtMillis) >= PAUSE_CONFIRM_DELAY_MS
+        ) {
+            activePackage = null
+            activeClass = null
+            lastTransitionTimestampMillis = maxOf(lastTransitionTimestampMillis, pendingPauseAtMillis)
+            pendingPausePackage = null
+            pendingPauseAtMillis = 0L
         }
     }
 
@@ -90,13 +237,47 @@ class ForegroundEventTracker {
         nowMillis: Long,
         isInitialOrStale: Boolean
     ) {
-        if (activePackage != null || fallbackPackage == null || fallbackPackage in IGNORED_PACKAGES) {
+        if (fallbackPackage == null || fallbackPackage in IGNORED_PACKAGES) {
             return
         }
         val clampedUsedAt = fallbackLastTimeUsedMillis.coerceAtMost(nowMillis)
+
+        // If the same app has an unconfirmed pause, newer UsageStats visibility/recency cancels it
+        if (hasPendingPause && fallbackPackage == activePackage) {
+            if (clampedUsedAt > pendingPauseAtMillis && (nowMillis - clampedUsedAt) <= RECENT_FALLBACK_MAX_AGE_MS) {
+                pendingPausePackage = null
+                pendingPauseAtMillis = 0L
+                lastTransitionTimestampMillis = maxOf(lastTransitionTimestampMillis, clampedUsedAt)
+            }
+            return
+        }
+
+        // Allow switching away when another non-IME app has newer UsageStats visibility/recency
+        if (activePackage != null && fallbackPackage != activePackage) {
+            val referenceTs = if (hasPendingPause) pendingPauseAtMillis else lastTransitionTimestampMillis
+            if (
+                !isInputMethodPackage(fallbackPackage) &&
+                clampedUsedAt > referenceTs &&
+                (nowMillis - clampedUsedAt) <= RECENT_FALLBACK_MAX_AGE_MS
+            ) {
+                activePackage = fallbackPackage
+                activeClass = null
+                pendingPausePackage = null
+                pendingPauseAtMillis = 0L
+                lastTransitionTimestampMillis = clampedUsedAt
+            }
+            return
+        }
+
+        if (activePackage != null) {
+            return
+        }
+
         if (isInitialOrStale) {
             activePackage = fallbackPackage
             activeClass = null
+            pendingPausePackage = null
+            pendingPauseAtMillis = 0L
             lastTransitionTimestampMillis = clampedUsedAt
         } else if (
             clampedUsedAt > lastTransitionTimestampMillis &&
@@ -104,6 +285,8 @@ class ForegroundEventTracker {
         ) {
             activePackage = fallbackPackage
             activeClass = null
+            pendingPausePackage = null
+            pendingPauseAtMillis = 0L
             lastTransitionTimestampMillis = clampedUsedAt
         }
     }

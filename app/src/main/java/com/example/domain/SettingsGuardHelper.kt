@@ -23,8 +23,10 @@ object SettingsGuardHelper {
         // Vivo / iQOO FuntouchOS Security
         "com.vivo.permissionmanager",
         "com.iqoo.secure",
-        // Huawei EMUI System Manager
+        // Huawei / Honor EMUI & MagicOS System Manager
         "com.huawei.systemmanager",
+        "com.hihonor.systemmanager",
+        "com.hihonor.packageinstaller",
         // Transsion (Tecno/Infinix)
         "com.transsion.phonemaster",
         // Asus

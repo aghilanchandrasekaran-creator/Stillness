@@ -11,7 +11,8 @@ object WatchdogScheduler {
     const val WATCHDOG_REVIVE_JOB_ID = 9002
     private const val PERIODIC_INTERVAL_MS = 15 * 60 * 1000L
 
-    fun scheduleJob(context: Context) {
+    fun scheduleJob(context: Context, forceReschedule: Boolean = false) {
+        if (!forceReschedule && isJobScheduled(context)) return
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
         val component = ComponentName(context, WatchdogJobService::class.java)
 

@@ -72,6 +72,11 @@ class WebGuardVpnService : VpnService() {
             "2620:fe::9"
         )
 
+        private val DISALLOWED_PAYMENT_PACKAGES = listOf(
+            "com.google.android.apps.nbu.paisa.user",
+            "com.google.android.apps.walletnfcrel"
+        )
+
         @Volatile
         var isRunning: Boolean = false
             private set
@@ -212,6 +217,9 @@ class WebGuardVpnService : VpnService() {
         }
 
         runCatching { builder.addDisallowedApplication(packageName) }
+        for (paymentPkg in DISALLOWED_PAYMENT_PACKAGES) {
+            runCatching { builder.addDisallowedApplication(paymentPkg) }
+        }
 
         val pfd = runCatching { builder.establish() }.getOrNull()
         val app = application as StillnessApplication

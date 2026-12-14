@@ -49,7 +49,12 @@ data class WellnessSettings(
     val webBreakDurationMinutes: Int = 5,
     val webBreakEndTimestampMillis: Long = 0L,
     val webBreakDurationSnapshotSeconds: Int = 300,
-    val lastBrokenWebLabel: String = ""
+    val lastBrokenWebLabel: String = "",
+    val activeSessionPackage: String = "",
+    val activeSessionAppName: String = "",
+    val activeSessionElapsedSeconds: Int = 0,
+    val activeSessionUpdatedAtMillis: Long = 0L,
+    val strictKeepAliveEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_REMINDER_MESSAGE =

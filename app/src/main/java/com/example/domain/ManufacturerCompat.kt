@@ -15,7 +15,8 @@ enum class PhoneBrand(val displayName: String) {
     ONEPLUS("OnePlus (OxygenOS)"),
     OPPO("Oppo / Realme (ColorOS)"),
     VIVO("Vivo / iQOO (Funtouch OS)"),
-    HUAWEI("Huawei / Honor (EMUI / MagicOS)"),
+    HONOR("Honor (MagicOS)"),
+    HUAWEI("Huawei (EMUI)"),
     ASUS("Asus (ZenUI / ROG)"),
     GOOGLE("Google Pixel"),
     GENERIC("Android Device");
@@ -31,7 +32,8 @@ enum class PhoneBrand(val displayName: String) {
                 combined.contains("oneplus") -> ONEPLUS
                 combined.contains("oppo") || combined.contains("realme") -> OPPO
                 combined.contains("vivo") || combined.contains("iqoo") -> VIVO
-                combined.contains("huawei") || combined.contains("honor") -> HUAWEI
+                combined.contains("honor") || combined.contains("hihonor") -> HONOR
+                combined.contains("huawei") -> HUAWEI
                 combined.contains("asus") -> ASUS
                 combined.contains("google") -> GOOGLE
                 else -> GENERIC
@@ -141,12 +143,23 @@ object ManufacturerCompat {
                 ),
                 actionButtonLabel = "Open Vivo Autostart Settings"
             )
+            PhoneBrand.HONOR -> BrandReliabilityGuide(
+                brand = brand,
+                title = "Honor MagicOS Background Guarantee",
+                summary = "Honor MagicOS and PowerGenie stop background services after ~30 minutes of idle unless App Launch is set to Manual and battery is Unrestricted.",
+                steps = listOf(
+                    "1. Tap \"Open Honor App Launch Settings\" -> find Stillness -> switch from Automatic to \"Manage manually\".",
+                    "2. Keep Auto-launch, Secondary launch, and Run in background all enabled.",
+                    "3. Set App battery usage to \"Unrestricted\" and lock Stillness in Recent Apps (swipe down or tap Lock)."
+                ),
+                actionButtonLabel = "Open Honor App Launch Settings"
+            )
             PhoneBrand.HUAWEI -> BrandReliabilityGuide(
                 brand = brand,
-                title = "Huawei / Honor Background Guarantee",
-                summary = "EMUI and MagicOS close background services unless Manual Launch is configured in Phone Manager.",
+                title = "Huawei EMUI Background Guarantee",
+                summary = "EMUI closes background services unless Manual Launch is configured in System Manager.",
                 steps = listOf(
-                    "1. Open Settings -> Battery -> App launch (or Phone Manager -> App launch).",
+                    "1. Open Settings -> Battery -> App launch (or System Manager -> App launch).",
                     "2. Find Stillness, switch from \"Manage automatically\" to \"Manage manually\".",
                     "3. Ensure Auto-launch, Secondary launch, and Run in background are all enabled."
                 ),
@@ -206,6 +219,18 @@ object ManufacturerCompat {
         if (opened) return true
 
         return openStandardBatterySettings(context)
+    }
+
+    fun openExactAlarmSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     private fun openStandardBatterySettings(context: Context): Boolean {
@@ -349,6 +374,56 @@ object ManufacturerCompat {
                         ComponentName(
                             "com.vivo.abe",
                             "com.vivo.abe.feature.moneval.auto.ui.AutoStartActivity"
+                        )
+                    )
+                )
+            }
+            PhoneBrand.HONOR -> {
+                list.add(
+                    Intent().setComponent(
+                        ComponentName(
+                            "com.hihonor.systemmanager",
+                            "com.hihonor.systemmanager.appcontrol.activity.StartupAppControlActivity"
+                        )
+                    )
+                )
+                list.add(
+                    Intent().setComponent(
+                        ComponentName(
+                            "com.hihonor.systemmanager",
+                            "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+                        )
+                    )
+                )
+                list.add(
+                    Intent().setComponent(
+                        ComponentName(
+                            "com.hihonor.systemmanager",
+                            "com.hihonor.systemmanager.optimize.process.ProtectActivity"
+                        )
+                    )
+                )
+                list.add(
+                    Intent().setComponent(
+                        ComponentName(
+                            "com.hihonor.systemmanager",
+                            "com.hihonor.systemmanager.power.ui.PowerOptimizeMainActivity"
+                        )
+                    )
+                )
+                list.add(
+                    Intent().setComponent(
+                        ComponentName(
+                            "com.huawei.systemmanager",
+                            "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity"
+                        )
+                    )
+                )
+                list.add(
+                    Intent().setComponent(
+                        ComponentName(
+                            "com.huawei.systemmanager",
+                            "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
                         )
                     )
                 )

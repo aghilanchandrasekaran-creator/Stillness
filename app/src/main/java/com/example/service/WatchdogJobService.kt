@@ -28,7 +28,7 @@ class WatchdogJobService : JobService() {
                 val webGuardEnabled = settings?.isWebGuardEnabled ?: false
 
                 FocusMonitorService.syncStateFromBackground(applicationContext, focusMonitoringEnabled)
-                if (webGuardEnabled) {
+                if (webGuardEnabled && !WebGuardVpnService.isTunnelLoopAlive) {
                     WebGuardVpnService.syncState(applicationContext, true)
                 }
             } finally {

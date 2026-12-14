@@ -13,6 +13,7 @@ import com.example.service.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.ceil
 
 interface FocusServiceBridge {
@@ -35,6 +37,7 @@ class SessionMonitorCoordinator(
     private val overlayController: BreakOverlayController
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val tickerWakeSignal = Channel<Unit>(Channel.CONFLATED)
 
     private val _liveState = MutableStateFlow(LiveMonitorState())
     val liveState: StateFlow<LiveMonitorState> = _liveState.asStateFlow()
@@ -90,6 +93,20 @@ class SessionMonitorCoordinator(
     @Volatile
     private var dailyLimitMaxCount: Int = 0
 
+    @Volatile
+    private var hasHydratedSession: Boolean = false
+
+    @Volatile
+    private var lastPersistedElapsedSeconds: Int = 0
+
+    @Volatile
+    private var lastPersistedAtMillis: Long = 0L
+
+    private val stateLock = Any()
+
+    val lastPersistedSessionAtMillis: Long
+        get() = lastPersistedAtMillis
+
     init {
         observeConfig()
         startTickerLoop()
@@ -106,20 +123,31 @@ class SessionMonitorCoordinator(
         _liveState.update { it.copy(isServiceConnected = false) }
     }
 
-    fun onScreenStateChanged(interactive: Boolean) {
-        isScreenInteractive = interactive
-        if (!interactive) {
-            lastActiveTickElapsedMs = 0L
-            if (trackedAppPackage != null) {
-                lastLeftMonitoredAtMillis = System.currentTimeMillis()
-            }
-        } else if (trackedAppPackage != null) {
-            lastLeftMonitoredAtMillis = 0L
-            lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
-        }
+    private fun wakeTicker() {
+        tickerWakeSignal.trySend(Unit)
     }
 
-    fun onForegroundPackageObserved(packageName: String?) {
+    fun onScreenStateChanged(interactive: Boolean) {
+        val now = System.currentTimeMillis()
+        synchronized(stateLock) {
+            isScreenInteractive = interactive
+            if (!interactive) {
+                lastActiveTickElapsedMs = 0L
+                if (trackedAppPackage != null) {
+                    lastLeftMonitoredAtMillis = now
+                }
+            } else if (trackedAppPackage != null) {
+                lastLeftMonitoredAtMillis = 0L
+                lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
+            }
+        }
+        if (!interactive) {
+            persistActiveSessionIfNeeded(force = true, now = now)
+        }
+        wakeTicker()
+    }
+
+    fun onForegroundPackageObserved(packageName: String?, recoveredGapSeconds: Int = 0) {
         if (packageName == "com.android.systemui") return
 
         val settings = currentSettings
@@ -151,7 +179,7 @@ class SessionMonitorCoordinator(
         }
 
         if (!settings.isMonitoringEnabled) {
-            if (trackedAppPackage != null || continuousElapsedSeconds > 0) {
+            if (trackedAppPackage != null || continuousElapsedSeconds > 0 || sessionOwnerPackage != null) {
                 resetTrackingState()
             }
             return
@@ -171,36 +199,60 @@ class SessionMonitorCoordinator(
                 return
             }
 
-            // Fast-path if already actively tracking this exact monitored app
-            if (trackedAppPackage == monitored.packageName && !dailyLimitLockActive) {
-                if (isScreenInteractive && lastActiveTickElapsedMs == 0L) {
-                    lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
+            var switchedFromOtherApp = false
+            var becameActive = false
+
+            synchronized(stateLock) {
+                if (trackedAppPackage == monitored.packageName && !dailyLimitLockActive) {
+                    if (isScreenInteractive && lastActiveTickElapsedMs == 0L) {
+                        lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
+                    }
+                } else {
+                    if (sessionOwnerPackage != null && sessionOwnerPackage != monitored.packageName) {
+                        switchedFromOtherApp = true
+                    }
+                    sessionOwnerPackage = monitored.packageName
+                    sessionOwnerName = monitored.appName
+                    trackedAppPackage = monitored.packageName
+                    trackedAppName = monitored.appName
+                    lastLeftMonitoredAtMillis = 0L
+                    lastActiveTickElapsedMs = if (isScreenInteractive) SystemClock.elapsedRealtime() else 0L
+                    becameActive = true
                 }
-                return
             }
 
-            if (trackedAppPackage == null && lastLeftMonitoredAtMillis > 0L) {
-                val awayMillis = now - lastLeftMonitoredAtMillis
-                if (awayMillis > settings.graceResetSeconds * 1000L) {
-                    flushPendingUsageSession(wasBlocked = false)
-                    continuousElapsedSeconds = 0
+            if (switchedFromOtherApp) {
+                flushPendingUsageSession(wasBlocked = false, keepContinuousTimer = true)
+            }
+
+            if (recoveredGapSeconds > 0 && isScreenInteractive) {
+                applyRecoveredForegroundGap(
+                    pkg = monitored.packageName,
+                    appName = monitored.appName,
+                    gapSeconds = recoveredGapSeconds,
+                    now = now,
+                    settings = settings
+                )
+            } else if (becameActive) {
+                wakeTicker()
+                publishSnapshot()
+            }
+        } else {
+            val pausedNow = synchronized(stateLock) {
+                if (trackedAppPackage != null) {
+                    trackedAppPackage = null
+                    trackedAppName = null
+                    lastLeftMonitoredAtMillis = now
+                    lastActiveTickElapsedMs = 0L
+                    true
+                } else {
+                    false
                 }
             }
-            if (sessionOwnerPackage != null && sessionOwnerPackage != monitored.packageName) {
-                flushPendingUsageSession(wasBlocked = false)
-            }
-            sessionOwnerPackage = monitored.packageName
-            sessionOwnerName = monitored.appName
-            trackedAppPackage = monitored.packageName
-            trackedAppName = monitored.appName
-            lastLeftMonitoredAtMillis = 0L
-            lastActiveTickElapsedMs = if (isScreenInteractive) SystemClock.elapsedRealtime() else 0L
-            publishSnapshot()
-        } else {
-            if (trackedAppPackage != null) {
-                trackedAppPackage = null
-                lastLeftMonitoredAtMillis = now
-                lastActiveTickElapsedMs = 0L
+            if (pausedNow) {
+                // Keep cumulative elapsed seconds intact until a full break cooldown completes
+                persistActiveSessionIfNeeded(force = true, now = now)
+                wakeTicker()
                 publishSnapshot()
             }
         }
@@ -213,6 +265,15 @@ class SessionMonitorCoordinator(
         dailyLimitMaxCount = 0
         overlayController.dismissOverlay()
         publishSnapshot()
+    }
+
+    fun resetCurrentSessionManually() {
+        val settings = currentSettings
+        val now = System.currentTimeMillis()
+        if (settings.breakEndTimestampMillis > now || settings.webBreakEndTimestampMillis > now) {
+            return
+        }
+        resetTrackingState()
     }
 
     fun triggerTestBreak(durationSeconds: Int = 15) {
@@ -252,23 +313,103 @@ class SessionMonitorCoordinator(
             }.collect { (settings, apps) ->
                 currentSettings = settings
                 monitoredAppsMap = apps.associateBy { it.packageName }
+                val now = System.currentTimeMillis()
+                val isBreakActive = settings.breakEndTimestampMillis > now
+
+                if (!hasHydratedSession) {
+                    hasHydratedSession = true
+                    if (
+                        settings.isMonitoringEnabled &&
+                        !isBreakActive &&
+                        settings.activeSessionElapsedSeconds > 0 &&
+                        settings.activeSessionPackage.isNotBlank()
+                    ) {
+                        val matchedApp = monitoredAppsMap[settings.activeSessionPackage]
+                        if (matchedApp != null) {
+                            synchronized(stateLock) {
+                                if (continuousElapsedSeconds == 0 && trackedAppPackage == null) {
+                                    sessionOwnerPackage = matchedApp.packageName
+                                    sessionOwnerName = settings.activeSessionAppName.ifBlank { matchedApp.appName }
+                                    continuousElapsedSeconds = settings.activeSessionElapsedSeconds
+                                    sessionOwnerElapsedSeconds = settings.activeSessionElapsedSeconds
+                                    lastPersistedElapsedSeconds = settings.activeSessionElapsedSeconds
+                                    lastPersistedAtMillis = settings.activeSessionUpdatedAtMillis
+                                }
+                            }
+                        } else {
+                            scope.launch { settingsRepository.clearActiveSessionProgress() }
+                        }
+                    }
+                }
 
                 val currentPkg = currentForegroundPackage
                 if (currentPkg != null && !monitoredAppsMap.containsKey(currentPkg) && trackedAppPackage == currentPkg) {
-                    trackedAppPackage = null
-                    lastLeftMonitoredAtMillis = System.currentTimeMillis()
+                    synchronized(stateLock) {
+                        trackedAppPackage = null
+                        trackedAppName = null
+                        lastLeftMonitoredAtMillis = now
+                        lastActiveTickElapsedMs = 0L
+                    }
                 }
+
+                val ownerPkg = sessionOwnerPackage
+                if (ownerPkg != null && !monitoredAppsMap.containsKey(ownerPkg) && !isBreakActive) {
+                    resetTrackingState()
+                    return@collect
+                }
+
+                if (!settings.isMonitoringEnabled && !isBreakActive &&
+                    (continuousElapsedSeconds > 0 || sessionOwnerPackage != null || trackedAppPackage != null)
+                ) {
+                    resetTrackingState()
+                    return@collect
+                }
+
+                wakeTicker()
                 publishSnapshot()
             }
         }
     }
 
+    fun shouldTriggerBackgroundOverlayLock(foregroundPackage: String?): Boolean {
+        if (foregroundPackage == null) return false
+        val settings = currentSettings
+        val now = System.currentTimeMillis()
+        val monitored = monitoredAppsMap[foregroundPackage]
+        val isAppBreakActive = settings.breakEndTimestampMillis > now
+        val isWebBreakActive = settings.webBreakEndTimestampMillis > now
+        if ((isAppBreakActive || isWebBreakActive) &&
+            settings.lockSettingsDuringBreak &&
+            SettingsGuardHelper.isGuardedSettingsPackage(foregroundPackage)
+        ) {
+            return true
+        }
+        if (monitored == null) return false
+        if (isAppBreakActive) return true
+        val usedOpens = wellnessRepository.effectiveDailyOpenCount(monitored)
+        return settings.maxDailyOpens > 0 && usedOpens >= settings.maxDailyOpens
+    }
+
     private fun startTickerLoop() {
         scope.launch {
             while (isActive) {
-                delay(1000L)
+                val sleepMs = computeNextTickerDelayMs()
+                withTimeoutOrNull(sleepMs) {
+                    tickerWakeSignal.receive()
+                }
                 runCatching { tickOneSecond() }
             }
+        }
+    }
+
+    private fun computeNextTickerDelayMs(): Long {
+        val settings = currentSettings
+        val hasPendingBreak = settings.breakEndTimestampMillis > 0L
+        val activelyWatching = isScreenInteractive && trackedAppPackage != null && settings.isMonitoringEnabled
+        return if (hasPendingBreak || activelyWatching) {
+            1000L
+        } else {
+            60_000L
         }
     }
 
@@ -276,10 +417,18 @@ class SessionMonitorCoordinator(
         val settings = currentSettings
         val now = System.currentTimeMillis()
 
-        // 1. Handle active break cooldown
+        // 1. Handle active break cooldown (session progress resets only when full cooldown completes)
         if (settings.breakEndTimestampMillis > 0L) {
             val remainingMillis = settings.breakEndTimestampMillis - now
             if (remainingMillis <= 0L) {
+                synchronized(stateLock) {
+                    continuousElapsedSeconds = 0
+                    sessionOwnerPackage = null
+                    sessionOwnerName = null
+                    sessionOwnerElapsedSeconds = 0
+                    lastPersistedElapsedSeconds = 0
+                    lastPersistedAtMillis = 0L
+                }
                 settingsRepository.clearBreakCooldown()
                 overlayController.dismissOverlay()
                 notificationHelper.clearBreakNotification()
@@ -307,13 +456,13 @@ class SessionMonitorCoordinator(
 
         // 2. If monitoring disabled, ensure clean state
         if (!settings.isMonitoringEnabled) {
-            if (continuousElapsedSeconds > 0 || trackedAppPackage != null) {
+            if (continuousElapsedSeconds > 0 || trackedAppPackage != null || sessionOwnerPackage != null) {
                 resetTrackingState()
             }
             return
         }
 
-        // 3. Increment continuous usage if user is actively inside a monitored app with screen on
+        // 3. Increment cumulative usage if user is actively inside a monitored app with screen on
         val activePkg = trackedAppPackage
         val activeName = trackedAppName
         if (activePkg != null && activeName != null && isScreenInteractive) {
@@ -322,47 +471,100 @@ class SessionMonitorCoordinator(
                 return
             }
 
-            val nowElapsed = SystemClock.elapsedRealtime()
-            val elapsedStep = if (lastActiveTickElapsedMs <= 0L) {
-                lastActiveTickElapsedMs = nowElapsed
-                1
-            } else {
-                val deltaMs = (nowElapsed - lastActiveTickElapsedMs).coerceAtLeast(0L)
-                if (deltaMs < 700L) {
-                    0
+            val elapsedStep = synchronized(stateLock) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (lastActiveTickElapsedMs <= 0L) {
+                    lastActiveTickElapsedMs = nowElapsed
+                    1
                 } else {
-                    val step = ((deltaMs + 250L) / 1000L).toInt().coerceIn(1, 30)
-                    if (step >= 30) {
-                        lastActiveTickElapsedMs = nowElapsed
+                    val deltaMs = (nowElapsed - lastActiveTickElapsedMs).coerceAtLeast(0L)
+                    if (deltaMs < 700L) {
+                        0
                     } else {
-                        lastActiveTickElapsedMs += step * 1000L
+                        val step = ((deltaMs + 250L) / 1000L).toInt().coerceIn(1, 30)
+                        if (step >= 30) {
+                            lastActiveTickElapsedMs = nowElapsed
+                        } else {
+                            lastActiveTickElapsedMs += step * 1000L
+                        }
+                        step
                     }
-                    step
                 }
             }
 
             if (elapsedStep <= 0) return
 
-            continuousElapsedSeconds += elapsedStep
-            sessionOwnerElapsedSeconds += elapsedStep
-            val limitSeconds = settings.sessionLimitMinutes * 60
+            advanceSessionAndCheckLimit(
+                activePkg = activePkg,
+                activeName = activeName,
+                stepSeconds = elapsedStep,
+                now = now,
+                settings = settings
+            )
+            publishSnapshot()
+        }
+    }
 
-            if (settings.showLiveTimerNotification) {
-                notificationHelper.updateLiveTimerNotification(
-                    appName = activeName,
-                    elapsedSeconds = continuousElapsedSeconds,
-                    limitSeconds = limitSeconds
-                )
-            } else {
-                notificationHelper.clearLiveTimerNotification()
+    private fun applyRecoveredForegroundGap(
+        pkg: String,
+        appName: String,
+        gapSeconds: Int,
+        now: Long,
+        settings: WellnessSettings
+    ) {
+        if (gapSeconds <= 0) return
+        val cappedGap = gapSeconds.coerceIn(1, settings.sessionLimitMinutes * 60)
+        scope.launch {
+            advanceSessionAndCheckLimit(
+                activePkg = pkg,
+                activeName = appName,
+                stepSeconds = cappedGap,
+                now = now,
+                settings = settings
+            )
+            publishSnapshot()
+        }
+    }
+
+    private suspend fun advanceSessionAndCheckLimit(
+        activePkg: String,
+        activeName: String,
+        stepSeconds: Int,
+        now: Long,
+        settings: WellnessSettings
+    ) {
+        val newElapsed: Int
+        val appElapsed: Int
+        val limitSeconds = settings.sessionLimitMinutes * 60
+        var shouldPersistPeriodic = false
+
+        synchronized(stateLock) {
+            continuousElapsedSeconds += stepSeconds
+            sessionOwnerElapsedSeconds += stepSeconds
+            newElapsed = continuousElapsedSeconds
+            appElapsed = sessionOwnerElapsedSeconds
+            if (newElapsed < limitSeconds && (newElapsed - lastPersistedElapsedSeconds) >= 5) {
+                lastPersistedElapsedSeconds = newElapsed
+                lastPersistedAtMillis = now
+                shouldPersistPeriodic = true
             }
+        }
 
-            if (continuousElapsedSeconds >= limitSeconds) {
-                val triggeredDuration = continuousElapsedSeconds
-                val appElapsed = sessionOwnerElapsedSeconds.coerceAtLeast(1)
-                val breakSec = settings.breakDurationMinutes * 60
-                val endMillis = now + breakSec * 1000L
+        if (settings.showLiveTimerNotification) {
+            notificationHelper.updateLiveTimerNotification(
+                appName = activeName,
+                elapsedSeconds = newElapsed,
+                limitSeconds = limitSeconds
+            )
+        } else {
+            notificationHelper.clearLiveTimerNotification()
+        }
 
+        if (newElapsed >= limitSeconds) {
+            val breakSec = settings.breakDurationMinutes * 60
+            val endMillis = now + breakSec * 1000L
+
+            synchronized(stateLock) {
                 continuousElapsedSeconds = 0
                 sessionOwnerPackage = null
                 sessionOwnerName = null
@@ -371,48 +573,78 @@ class SessionMonitorCoordinator(
                 trackedAppName = null
                 lastLeftMonitoredAtMillis = 0L
                 lastActiveTickElapsedMs = 0L
-
-                notificationHelper.clearLiveTimerNotification()
-                wellnessRepository.recordUsageSession(
-                    packageName = activePkg,
-                    appName = activeName,
-                    durationSeconds = appElapsed,
-                    wasBlocked = true,
-                    endedAtTimestamp = now
-                )
-                wellnessRepository.incrementDailyOpenCount(activePkg)
-                settingsRepository.startBreakCooldown(
-                    endTimestampMillis = endMillis,
-                    durationSeconds = breakSec,
-                    appName = activeName
-                )
-                wellnessRepository.recordBreak(
-                    packageName = activePkg,
-                    appName = activeName,
-                    usageDurationSeconds = triggeredDuration,
-                    breakDurationSeconds = breakSec
-                )
-                notificationHelper.sendBreakReminderNotification(
-                    appName = activeName,
-                    reminderMessage = settings.reminderMessage,
-                    breakMinutes = settings.breakDurationMinutes,
-                    playSound = settings.soundOnBreak,
-                    vibrate = settings.vibrateOnBreak
-                )
-                enforceBreakPresentation(
-                    appName = activeName,
-                    remainingSeconds = breakSec,
-                    totalSeconds = breakSec,
-                    settings = settings
-                )
+                lastPersistedElapsedSeconds = 0
+                lastPersistedAtMillis = 0L
             }
-            publishSnapshot()
-        } else if (continuousElapsedSeconds > 0 && lastLeftMonitoredAtMillis > 0L) {
-            val awayMillis = now - lastLeftMonitoredAtMillis
-            if (awayMillis >= settings.graceResetSeconds * 1000L) {
-                resetTrackingState()
-            } else {
-                publishSnapshot()
+
+            notificationHelper.clearLiveTimerNotification()
+            settingsRepository.clearActiveSessionProgress()
+            wellnessRepository.recordUsageSession(
+                packageName = activePkg,
+                appName = activeName,
+                durationSeconds = appElapsed.coerceAtLeast(1),
+                wasBlocked = true,
+                endedAtTimestamp = now
+            )
+            wellnessRepository.incrementDailyOpenCount(activePkg)
+            settingsRepository.startBreakCooldown(
+                endTimestampMillis = endMillis,
+                durationSeconds = breakSec,
+                appName = activeName
+            )
+            wellnessRepository.recordBreak(
+                packageName = activePkg,
+                appName = activeName,
+                usageDurationSeconds = newElapsed,
+                breakDurationSeconds = breakSec
+            )
+            notificationHelper.sendBreakReminderNotification(
+                appName = activeName,
+                reminderMessage = settings.reminderMessage,
+                breakMinutes = settings.breakDurationMinutes,
+                playSound = settings.soundOnBreak,
+                vibrate = settings.vibrateOnBreak
+            )
+            enforceBreakPresentation(
+                appName = activeName,
+                remainingSeconds = breakSec,
+                totalSeconds = breakSec,
+                settings = settings
+            )
+        } else if (shouldPersistPeriodic) {
+            settingsRepository.saveActiveSessionProgress(
+                packageName = activePkg,
+                appName = activeName,
+                elapsedSeconds = newElapsed,
+                updatedAtMillis = now
+            )
+        }
+    }
+
+    private fun persistActiveSessionIfNeeded(force: Boolean, now: Long) {
+        val pkg: String?
+        val name: String?
+        val elapsed: Int
+        synchronized(stateLock) {
+            pkg = sessionOwnerPackage ?: trackedAppPackage
+            name = sessionOwnerName ?: trackedAppName
+            elapsed = continuousElapsedSeconds
+            if (!force && (elapsed - lastPersistedElapsedSeconds) < 5) {
+                return
+            }
+            if (pkg != null && name != null && elapsed > 0) {
+                lastPersistedElapsedSeconds = elapsed
+                lastPersistedAtMillis = now
+            }
+        }
+        if (pkg != null && name != null && elapsed > 0) {
+            scope.launch {
+                settingsRepository.saveActiveSessionProgress(
+                    packageName = pkg,
+                    appName = name,
+                    elapsedSeconds = elapsed,
+                    updatedAtMillis = now
+                )
             }
         }
     }
@@ -458,10 +690,23 @@ class SessionMonitorCoordinator(
             themeMode = settings.themeMode,
             accentPalette = settings.accentPalette,
             onOverlayReady = {
-                serviceBridge?.performHomeReturn()
+                performHomeReturnCompat()
                 launchBreakLockActivity()
             }
         )
+    }
+
+    private fun performHomeReturnCompat() {
+        val bridge = serviceBridge
+        if (bridge != null) {
+            bridge.performHomeReturn()
+        } else {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(homeIntent) }
+        }
     }
 
     private fun enforceDailyOpenLimitLock(
@@ -493,7 +738,7 @@ class SessionMonitorCoordinator(
             themeMode = settings.themeMode,
             accentPalette = settings.accentPalette,
             onOverlayReady = {
-                serviceBridge?.performHomeReturn()
+                performHomeReturnCompat()
                 launchBreakLockActivity()
             }
         )
@@ -510,13 +755,22 @@ class SessionMonitorCoordinator(
         runCatching { context.startActivity(intent) }
     }
 
-    private fun flushPendingUsageSession(wasBlocked: Boolean) {
-        val pkg = sessionOwnerPackage
-        val name = sessionOwnerName
-        val sec = sessionOwnerElapsedSeconds
-        sessionOwnerPackage = null
-        sessionOwnerName = null
-        sessionOwnerElapsedSeconds = 0
+    private fun flushPendingUsageSession(wasBlocked: Boolean, keepContinuousTimer: Boolean = false) {
+        val pkg: String?
+        val name: String?
+        val sec: Int
+        synchronized(stateLock) {
+            pkg = sessionOwnerPackage
+            name = sessionOwnerName
+            sec = if (keepContinuousTimer) {
+                sessionOwnerElapsedSeconds
+            } else {
+                continuousElapsedSeconds.coerceAtLeast(sessionOwnerElapsedSeconds)
+            }
+            sessionOwnerPackage = null
+            sessionOwnerName = null
+            sessionOwnerElapsedSeconds = 0
+        }
         if (pkg != null && name != null && sec >= 5) {
             scope.launch {
                 wellnessRepository.recordUsageSession(
@@ -530,12 +784,19 @@ class SessionMonitorCoordinator(
     }
 
     private fun resetTrackingState() {
-        flushPendingUsageSession(wasBlocked = false)
-        trackedAppPackage = null
-        trackedAppName = null
-        continuousElapsedSeconds = 0
-        lastLeftMonitoredAtMillis = 0L
-        lastActiveTickElapsedMs = 0L
+        flushPendingUsageSession(wasBlocked = false, keepContinuousTimer = false)
+        synchronized(stateLock) {
+            trackedAppPackage = null
+            trackedAppName = null
+            continuousElapsedSeconds = 0
+            lastLeftMonitoredAtMillis = 0L
+            lastActiveTickElapsedMs = 0L
+            lastPersistedElapsedSeconds = 0
+            lastPersistedAtMillis = 0L
+        }
+        scope.launch {
+            settingsRepository.clearActiveSessionProgress()
+        }
         notificationHelper.clearLiveTimerNotification()
         publishSnapshot()
     }
@@ -551,7 +812,7 @@ class SessionMonitorCoordinator(
             isServiceConnected = serviceBridge != null,
             isMonitoringEnabled = settings.isMonitoringEnabled,
             activePackageName = trackedAppPackage,
-            activeAppName = trackedAppName,
+            activeAppName = trackedAppName ?: sessionOwnerName,
             elapsedSeconds = continuousElapsedSeconds,
             sessionLimitSeconds = settings.sessionLimitMinutes * 60,
             isOnBreak = isOnBreak,

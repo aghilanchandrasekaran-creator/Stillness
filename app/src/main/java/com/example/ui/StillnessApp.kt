@@ -275,6 +275,7 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onOpenBatterySettings = { openAppBatteryDetails(context) },
                             onOpenManufacturerSettings = { viewModel.openManufacturerSettings(context) },
                             onRequestBatteryOptimization = { viewModel.requestBatteryOptimization(context) },
+                            onOpenExactAlarmSettings = { viewModel.openExactAlarmSettings(context) },
                             onRestartGuardService = viewModel::restartGuardService,
                             onTestWatchdog = { viewModel.triggerWatchdogPing(context) },
                             onRequestNotificationPermission = {
@@ -361,6 +362,8 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onOpenManufacturerSettings = { viewModel.openManufacturerSettings(context) },
                             onRequestBatteryOptimization = { viewModel.requestBatteryOptimization(context) },
                             onTestWatchdog = { viewModel.triggerWatchdogPing(context) },
+                            onToggleStrictKeepAlive = viewModel::toggleStrictKeepAlive,
+                            onResetCurrentSession = viewModel::resetCurrentSession,
                             onOpenDeviceAdminActivation = { viewModel.openDeviceAdminActivation(context) },
                             onRemoveDeviceAdminWithAuth = {
                                 val hostActivity = context.findFragmentActivity()

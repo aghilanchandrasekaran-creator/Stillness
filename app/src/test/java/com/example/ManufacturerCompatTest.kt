@@ -31,11 +31,12 @@ class ManufacturerCompatTest {
     }
 
     @Test
-    fun detectsVivoHuaweiGoogleBrandsCorrectly() {
+    fun detectsVivoHuaweiHonorGoogleBrandsCorrectly() {
         assertEquals(PhoneBrand.VIVO, PhoneBrand.detect("vivo", "vivo X90"))
         assertEquals(PhoneBrand.VIVO, PhoneBrand.detect("iQOO", "iQOO Neo"))
         assertEquals(PhoneBrand.HUAWEI, PhoneBrand.detect("HUAWEI", "P60"))
-        assertEquals(PhoneBrand.HUAWEI, PhoneBrand.detect("HONOR", "Magic 6"))
+        assertEquals(PhoneBrand.HONOR, PhoneBrand.detect("HONOR", "Magic 6"))
+        assertEquals(PhoneBrand.HONOR, PhoneBrand.detect("hihonor", "HONOR 90"))
         assertEquals(PhoneBrand.GOOGLE, PhoneBrand.detect("Google", "Pixel 8"))
         assertEquals(PhoneBrand.GENERIC, PhoneBrand.detect("Motorola", "Edge"))
     }

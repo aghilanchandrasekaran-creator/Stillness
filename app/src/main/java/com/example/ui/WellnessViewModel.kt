@@ -252,7 +252,11 @@ class WellnessViewModel(
         viewModelScope.launch {
             val savedSettings = settingsRepository.settingsFlow.first()
             com.example.domain.LauncherIconManager.scheduleIfOutOfSync(getApplication(), savedSettings.accentPalette)
-            FocusMonitorService.syncState(getApplication(), savedSettings.isMonitoringEnabled)
+            FocusMonitorService.syncState(
+                getApplication(),
+                savedSettings.isMonitoringEnabled,
+                savedSettings.strictKeepAliveEnabled
+            )
             WebGuardVpnService.syncState(getApplication(), savedSettings.isWebGuardEnabled)
         }
     }
@@ -263,15 +267,23 @@ class WellnessViewModel(
         analyticsRefreshFlow.value += 1L
         viewModelScope.launch {
             val saved = settingsRepository.settingsFlow.first()
-            FocusMonitorService.syncState(getApplication(), saved.isMonitoringEnabled)
+            FocusMonitorService.syncState(
+                getApplication(),
+                saved.isMonitoringEnabled,
+                saved.strictKeepAliveEnabled
+            )
             WebGuardVpnService.syncState(getApplication(), saved.isWebGuardEnabled)
         }
     }
 
     fun restartGuardService() {
         viewModelScope.launch {
-            val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
-            FocusMonitorService.syncState(getApplication(), isMonitoring)
+            val saved = settingsRepository.settingsFlow.first()
+            FocusMonitorService.syncState(
+                getApplication(),
+                saved.isMonitoringEnabled,
+                saved.strictKeepAliveEnabled
+            )
             WatchdogScheduler.scheduleJob(getApplication())
             permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
         }
@@ -287,9 +299,15 @@ class WellnessViewModel(
         refreshPermissions()
     }
 
+    fun openExactAlarmSettings(context: android.content.Context) {
+        ManufacturerCompat.openExactAlarmSettings(context)
+        refreshPermissions()
+    }
+
     fun triggerWatchdogPing(context: android.content.Context) {
-        WatchdogScheduler.scheduleJob(context)
-        FocusMonitorService.scheduleWatchdog(context, 1000L)
+        val strictKeepAlive = uiState.value.settings.strictKeepAliveEnabled
+        WatchdogScheduler.scheduleJob(context, forceReschedule = true)
+        FocusMonitorService.scheduleWatchdog(context, 1000L, strictKeepAlive)
         refreshPermissions()
     }
 
@@ -435,8 +453,12 @@ class WellnessViewModel(
                 enabled = !currentlyEnabled
             )
             if (!currentlyEnabled) {
-                val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
-                FocusMonitorService.syncState(getApplication(), isMonitoring)
+                val saved = settingsRepository.settingsFlow.first()
+                FocusMonitorService.syncState(
+                    getApplication(),
+                    saved.isMonitoringEnabled,
+                    saved.strictKeepAliveEnabled
+                )
             }
         }
     }
@@ -444,9 +466,24 @@ class WellnessViewModel(
     fun setMonitoringEnabled(enabled: Boolean) {
         if (!enabled && uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            val strictKeepAlive = settingsRepository.settingsFlow.first().strictKeepAliveEnabled
             settingsRepository.setMonitoringEnabled(enabled)
-            FocusMonitorService.syncState(getApplication(), enabled)
+            FocusMonitorService.syncState(getApplication(), enabled, strictKeepAlive)
         }
+    }
+
+    fun toggleStrictKeepAlive(enabled: Boolean) {
+        if (!enabled && uiState.value.isSettingsLocked) return
+        viewModelScope.launch {
+            settingsRepository.setStrictKeepAliveEnabled(enabled)
+            val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
+            FocusMonitorService.syncState(getApplication(), isMonitoring, enabled)
+        }
+    }
+
+    fun resetCurrentSession() {
+        if (uiState.value.isSettingsLocked) return
+        coordinator.resetCurrentSessionManually()
     }
 
     fun updateThemeMode(mode: com.example.data.preferences.AppThemeMode) {

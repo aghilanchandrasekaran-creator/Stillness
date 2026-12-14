@@ -98,6 +98,7 @@ fun DashboardScreen(
     onOpenBatterySettings: () -> Unit,
     onOpenManufacturerSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
     onRestartGuardService: () -> Unit,
     onTestWatchdog: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -153,7 +154,6 @@ fun DashboardScreen(
                         elapsedSeconds = live.elapsedSeconds,
                         limitSeconds = live.sessionLimitSeconds,
                         breakMinutes = settings.breakDurationMinutes,
-                        graceResetSeconds = settings.graceResetSeconds,
                         isGuardReady = perms.usageStatsEnabled &&
                             live.isServiceConnected &&
                             settings.isMonitoringEnabled &&
@@ -186,11 +186,14 @@ fun DashboardScreen(
                     deviceInfo = state.deviceInfo,
                     brandGuide = state.brandGuide,
                     batteryUnrestricted = perms.batteryOptimizationIgnored,
+                    exactAlarmsAllowed = perms.exactAlarmsAllowed,
+                    strictKeepAliveEnabled = settings.strictKeepAliveEnabled,
                     serviceOffline = serviceOffline,
                     jobSchedulerActive = perms.jobSchedulerActive,
                     onRestartGuard = onRestartGuardService,
                     onOpenManufacturerSettings = onOpenManufacturerSettings,
                     onRequestBatteryOptimization = onRequestBatteryOptimization,
+                    onOpenExactAlarmSettings = onOpenExactAlarmSettings,
                     onTestWatchdogs = onTestWatchdog
                 )
             }
@@ -603,7 +606,6 @@ private fun ActiveFocusStatusCard(
     elapsedSeconds: Int,
     limitSeconds: Int,
     breakMinutes: Int,
-    graceResetSeconds: Int,
     isGuardReady: Boolean,
     onCustomizeTimers: () -> Unit
 ) {
@@ -650,7 +652,7 @@ private fun ActiveFocusStatusCard(
                 Text(
                     text = when {
                         activeAppName != null && isCurrentlyInForeground -> "Auto-exits to Home when timer reaches 00:00"
-                        activeAppName != null && elapsedSeconds > 0 -> "Resumes automatically if reopened within ${graceResetSeconds}s"
+                        activeAppName != null && elapsedSeconds > 0 -> "Progress saved — resets only after a full break"
                         isGuardReady -> "Ready • $breakMinutes min strict break on limit"
                         else -> "Complete setup & pick apps to start guarding"
                     },
@@ -745,7 +747,7 @@ private fun PermissionChecklistCard(
             PermissionRow(
                 icon = Icons.Outlined.BatteryChargingFull,
                 title = "Unrestricted Background Battery",
-                subtitle = "Prevents Android from pausing the background timer when watching Instagram",
+                subtitle = "Prevents Android from pausing Stillness after 30+ min phone idle",
                 granted = batteryUnrestricted,
                 onClick = onRequestBatteryOptimization,
                 testTag = "perm_battery_row"
@@ -768,11 +770,14 @@ private fun ManufacturerBackgroundCard(
     deviceInfo: com.example.domain.DeviceInfo,
     brandGuide: com.example.domain.BrandReliabilityGuide,
     batteryUnrestricted: Boolean,
+    exactAlarmsAllowed: Boolean,
+    strictKeepAliveEnabled: Boolean,
     serviceOffline: Boolean,
     jobSchedulerActive: Boolean,
     onRestartGuard: () -> Unit,
     onOpenManufacturerSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
     onTestWatchdogs: () -> Unit
 ) {
     val tokens = StillnessThemeTokens.colors
@@ -782,7 +787,10 @@ private fun ManufacturerBackgroundCard(
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = tokens.surfaceElevated),
-        border = BorderStroke(1.dp, if (!batteryUnrestricted || serviceOffline) tokens.alert.copy(alpha = 0.5f) else tokens.border)
+        border = BorderStroke(
+            1.dp,
+            if (!batteryUnrestricted || !exactAlarmsAllowed || serviceOffline) tokens.alert.copy(alpha = 0.5f) else tokens.border
+        )
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
@@ -857,11 +865,15 @@ private fun ManufacturerBackgroundCard(
                         Icon(
                             imageVector = Icons.Outlined.Schedule,
                             contentDescription = null,
-                            tint = tokens.primary,
+                            tint = if (exactAlarmsAllowed) tokens.primary else tokens.alert,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Alarm Watchdog",
+                            text = when {
+                                strictKeepAliveEnabled && exactAlarmsAllowed -> "AlarmClock Anchor"
+                                exactAlarmsAllowed -> "Exact Watchdog"
+                                else -> "Inexact Watchdog"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textPrimary,
                             maxLines = 1
@@ -894,6 +906,18 @@ private fun ManufacturerBackgroundCard(
                         )
                     }
                 }
+            }
+
+            if (!exactAlarmsAllowed) {
+                Spacer(modifier = Modifier.height(12.dp))
+                PermissionRow(
+                    icon = Icons.Outlined.Schedule,
+                    title = "Allow Alarms & Reminders",
+                    subtitle = "Keeps idle wake watchdogs exact so Stillness revives automatically after sleep",
+                    granted = false,
+                    onClick = onOpenExactAlarmSettings,
+                    testTag = "exact_alarm_row"
+                )
             }
 
             if (serviceOffline) {

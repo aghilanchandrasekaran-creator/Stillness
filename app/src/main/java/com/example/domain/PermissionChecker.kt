@@ -1,6 +1,7 @@
 package com.example.domain
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -17,6 +18,7 @@ data class PermissionStatus(
     val overlayEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val batteryOptimizationIgnored: Boolean = true,
+    val exactAlarmsAllowed: Boolean = true,
     val jobSchedulerActive: Boolean = false,
     val deviceAdminActive: Boolean = false
 ) {
@@ -31,6 +33,7 @@ object PermissionChecker {
             overlayEnabled = Settings.canDrawOverlays(context),
             notificationsEnabled = isNotificationsGranted(context),
             batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
+            exactAlarmsAllowed = isExactAlarmsAllowed(context),
             jobSchedulerActive = com.example.service.WatchdogScheduler.isJobScheduled(context),
             deviceAdminActive = DeviceAdminManager.isDeviceAdminActive(context)
         )
@@ -70,5 +73,12 @@ object PermissionChecker {
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(true)
+    }
+
+    fun isExactAlarmsAllowed(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        if (isIgnoringBatteryOptimizations(context)) return true
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
     }
 }

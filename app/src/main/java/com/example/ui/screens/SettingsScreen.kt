@@ -96,7 +96,6 @@ import kotlin.math.roundToInt
 
 private val SESSION_LIMIT_PRESETS = listOf(5, 10, 15, 20, 30, 45, 60)
 private val BREAK_DURATION_PRESETS = listOf(1, 3, 5, 10, 15)
-private val GRACE_RESET_PRESETS = listOf(15, 30, 60, 120)
 private val DAILY_OPEN_PRESETS = listOf(1, 2, 3, 5, 8, 10)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -122,6 +121,8 @@ fun SettingsScreen(
     onOpenManufacturerSettings: () -> Unit = {},
     onRequestBatteryOptimization: () -> Unit = {},
     onTestWatchdog: () -> Unit = {},
+    onToggleStrictKeepAlive: (Boolean) -> Unit = {},
+    onResetCurrentSession: () -> Unit = {},
     onOpenDeviceAdminActivation: () -> Unit = {},
     onRemoveDeviceAdminWithAuth: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -469,8 +470,11 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Grace Reset Window
+            // 3. Cumulative Session Retention
             item(key = "settings_grace_reset") {
+                val activeAppName = state.liveState.activeAppName
+                val elapsedSeconds = state.liveState.elapsedSeconds
+                val hasSavedSession = !state.liveState.isOnBreak && elapsedSeconds > 0
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -483,39 +487,55 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Away Reset Grace Window",
+                                text = "Cumulative Session Retention",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tokens.textPrimary,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 12.dp)
                             )
-                            Text(
-                                text = "${settings.graceResetSeconds}s",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = tokens.primary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = tokens.primaryContainer,
+                                border = BorderStroke(1.dp, tokens.border)
+                            ) {
+                                Text(
+                                    text = "After Full Break",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "How long you must stay out of watched apps before the continuous timer resets.",
+                            text = "Closing, switching apps, or turning off your screen pauses the timer and saves your cumulative minutes. Progress resets only after a full break cooldown completes.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = tokens.textSecondary
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            GRACE_RESET_PRESETS.forEach { preset ->
-                                PresetChip(
-                                    label = "${preset}s",
-                                    selected = settings.graceResetSeconds == preset,
-                                    enabled = !locked,
-                                    onClick = { onUpdateGraceReset(preset) },
-                                    testTag = "grace_preset_$preset"
+                        if (hasSavedSession) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            val savedMins = elapsedSeconds / 60
+                            val savedSecs = elapsedSeconds % 60
+                            OutlinedButton(
+                                onClick = onResetCurrentSession,
+                                enabled = !locked,
+                                border = BorderStroke(1.dp, tokens.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("reset_active_session_button")
+                            ) {
+                                Text(
+                                    text = if (!activeAppName.isNullOrBlank()) {
+                                        "Reset Saved Progress (${activeAppName} • ${String.format("%02d:%02d", savedMins, savedSecs)})"
+                                    } else {
+                                        "Reset Saved Progress (${String.format("%02d:%02d", savedMins, savedSecs)})"
+                                    },
+                                    color = tokens.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -900,7 +920,11 @@ fun SettingsScreen(
                     deviceInfo = state.deviceInfo,
                     brandGuide = state.brandGuide,
                     batteryUnrestricted = state.permissionStatus.batteryOptimizationIgnored,
+                    exactAlarmsAllowed = state.permissionStatus.exactAlarmsAllowed,
+                    strictKeepAliveEnabled = settings.strictKeepAliveEnabled,
+                    isLocked = locked,
                     jobSchedulerActive = state.permissionStatus.jobSchedulerActive,
+                    onToggleStrictKeepAlive = onToggleStrictKeepAlive,
                     onOpenManufacturerSettings = onOpenManufacturerSettings,
                     onRequestBatteryOptimization = onRequestBatteryOptimization,
                     onTestWatchdogs = onTestWatchdog
@@ -1175,7 +1199,8 @@ private fun SettingToggleRow(
     subtitle: String,
     checked: Boolean,
     enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String? = null
 ) {
     val tokens = StillnessThemeTokens.colors
     Row(
@@ -1199,7 +1224,9 @@ private fun SettingToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            modifier = Modifier.minimumInteractiveComponentSize(),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .let { base -> if (switchTestTag != null) base.testTag(switchTestTag) else base },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = tokens.onPrimary,
                 checkedTrackColor = tokens.primary,
@@ -1324,7 +1351,11 @@ private fun ManufacturerSettingsCard(
     deviceInfo: com.example.domain.DeviceInfo,
     brandGuide: com.example.domain.BrandReliabilityGuide,
     batteryUnrestricted: Boolean,
+    exactAlarmsAllowed: Boolean,
+    strictKeepAliveEnabled: Boolean,
+    isLocked: Boolean,
     jobSchedulerActive: Boolean,
+    onToggleStrictKeepAlive: (Boolean) -> Unit,
     onOpenManufacturerSettings: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
     onTestWatchdogs: () -> Unit
@@ -1392,6 +1423,17 @@ private fun ManufacturerSettingsCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            SettingToggleRow(
+                title = "Auto-Enforce Strict Keep-Alive",
+                subtitle = "Uses an OS-exempt AlarmClock wakeup anchor so idle sleep cannot stop Stillness",
+                checked = strictKeepAliveEnabled,
+                enabled = !isLocked,
+                onCheckedChange = onToggleStrictKeepAlive,
+                switchTestTag = "strict_keep_alive_switch"
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1410,11 +1452,15 @@ private fun ManufacturerSettingsCard(
                         Icon(
                             imageVector = Icons.Outlined.Schedule,
                             contentDescription = null,
-                            tint = tokens.primary,
+                            tint = if (exactAlarmsAllowed) tokens.primary else tokens.alert,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Alarm Keeper",
+                            text = when {
+                                strictKeepAliveEnabled && exactAlarmsAllowed -> "AlarmClock Anchor"
+                                exactAlarmsAllowed -> "Exact Watchdog"
+                                else -> "Inexact Watchdog"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textPrimary,
                             maxLines = 1

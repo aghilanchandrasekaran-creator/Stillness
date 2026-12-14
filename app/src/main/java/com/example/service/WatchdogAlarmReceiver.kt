@@ -22,10 +22,16 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
                 val app = appContext as? StillnessApplication ?: return@launch
-                val enabled = runCatching {
-                    app.settingsRepository.settingsFlow.first().isMonitoringEnabled
-                }.getOrDefault(true)
-                FocusMonitorService.syncStateFromBackground(appContext, enabled)
+                val settings = runCatching {
+                    app.settingsRepository.settingsFlow.first()
+                }.getOrNull()
+                val focusEnabled = settings?.isMonitoringEnabled ?: true
+                val strictKeepAlive = settings?.strictKeepAliveEnabled ?: true
+                val webGuardEnabled = settings?.isWebGuardEnabled ?: false
+                FocusMonitorService.syncStateFromBackground(appContext, focusEnabled, strictKeepAlive)
+                if (webGuardEnabled && !WebGuardVpnService.isTunnelLoopAlive) {
+                    WebGuardVpnService.syncState(appContext, true)
+                }
             } finally {
                 pendingResult.finish()
             }

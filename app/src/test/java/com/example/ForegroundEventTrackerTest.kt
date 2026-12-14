@@ -49,16 +49,85 @@ class ForegroundEventTrackerTest {
     }
 
     @Test
-    fun clearsActiveAppWhenCurrentActivityPausesWithoutReplacement() {
+    fun clearsActiveAppOnlyAfterPauseConfirmationWindow() {
         val tracker = ForegroundEventTracker()
 
         tracker.processEvents(
-            sequenceOf(
+            events = sequenceOf(
                 SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 1_000L),
                 SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, 5_000L)
-            )
+            ),
+            nowMillis = 6_000L
         )
+        // Held during 3-second debounce to guard against transient mid-scroll pauses
+        assertEquals("com.instagram.android", tracker.activePackage)
+
+        // Confirmed once 3 seconds pass with no interaction or resume
+        tracker.processEvents(emptySequence(), nowMillis = 8_100L)
         assertNull(tracker.activePackage)
+    }
+
+    @Test
+    fun ignoresMidScrollPauseWhenUserInteractionFollows() {
+        val tracker = ForegroundEventTracker()
+
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 1_000L),
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, 10_000L)
+            ),
+            nowMillis = 10_500L
+        )
+        assertEquals("com.instagram.android", tracker.activePackage)
+
+        // User scrolls or taps Reels; USER_INTERACTION cancels the transient pause
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.INTERACTED, 11_200L)
+            ),
+            nowMillis = 15_000L
+        )
+        assertEquals("com.instagram.android", tracker.activePackage)
+    }
+
+    @Test
+    fun ignoresDyingTaskPauseDuringCloseAndQuickReopen() {
+        val tracker = ForegroundEventTracker()
+
+        // User closes old Instagram task and immediately reopens Instagram
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 20_000L),
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, 20_400L)
+            ),
+            nowMillis = 21_000L
+        )
+        assertEquals("com.instagram.android", tracker.activePackage)
+
+        // Even 10 seconds later while watching Reels hands-free, the dying-task pause does not stop the timer
+        tracker.processEvents(emptySequence(), nowMillis = 31_000L)
+        assertEquals("com.instagram.android", tracker.activePackage)
+    }
+
+    @Test
+    fun cancelsPendingPauseWhenUsageStatsVisibilityAdvances() {
+        val tracker = ForegroundEventTracker()
+
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 1_000L),
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, 10_000L)
+            ),
+            nowMillis = 11_000L
+        )
+        tracker.applyRecentStatsFallbackIfNeeded(
+            fallbackPackage = "com.instagram.android",
+            fallbackLastTimeUsedMillis = 10_800L,
+            nowMillis = 11_000L,
+            isInitialOrStale = false
+        )
+        tracker.processEvents(emptySequence(), nowMillis = 16_000L)
+        assertEquals("com.instagram.android", tracker.activePackage)
     }
 
     @Test
@@ -116,12 +185,12 @@ class ForegroundEventTrackerTest {
 
         // User was on launcher then paused, but Instagram's RESUMED event wasn't emitted yet
         tracker.processEvents(
-            sequenceOf(
+            events = sequenceOf(
                 SampledEvent("com.google.android.apps.nexuslauncher", "Launcher", EventKind.RESUMED, 10_000L),
                 SampledEvent("com.google.android.apps.nexuslauncher", "Launcher", EventKind.PAUSED, 12_000L)
-            )
+            ),
+            nowMillis = 13_500L
         )
-        assertNull(tracker.activePackage)
 
         // Regular poll queries recent usage stats showing Instagram used at 12_500ms (now=13_500ms)
         tracker.applyRecentStatsFallbackIfNeeded(
@@ -135,9 +204,10 @@ class ForegroundEventTrackerTest {
 
         // Delayed RESUMED event for Instagram at 12_600ms still applies cleanly
         tracker.processEvents(
-            sequenceOf(
+            events = sequenceOf(
                 SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 12_600L)
-            )
+            ),
+            nowMillis = 14_000L
         )
         assertEquals("com.instagram.android", tracker.activePackage)
     }
@@ -146,10 +216,11 @@ class ForegroundEventTrackerTest {
     fun ignoresStaleOrOlderFallbackAfterPause() {
         val tracker = ForegroundEventTracker()
         tracker.processEvents(
-            sequenceOf(
+            events = sequenceOf(
                 SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 10_000L),
                 SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, 20_000L)
-            )
+            ),
+            nowMillis = 23_500L
         )
         assertNull(tracker.activePackage)
 
@@ -157,7 +228,7 @@ class ForegroundEventTrackerTest {
         tracker.applyRecentStatsFallbackIfNeeded(
             fallbackPackage = "com.instagram.android",
             fallbackLastTimeUsedMillis = 18_000L,
-            nowMillis = 21_000L,
+            nowMillis = 24_000L,
             isInitialOrStale = false
         )
         assertNull(tracker.activePackage)
@@ -178,6 +249,58 @@ class ForegroundEventTrackerTest {
         org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.miui.packageinstaller"))
         org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.samsung.android.packageinstaller"))
         org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.oplus.appdetail"))
+        org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.hihonor.systemmanager"))
         org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.instagram.android"))
+        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.google.android.apps.nbu.paisa.user"))
+        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.google.android.apps.walletnfcrel"))
+    }
+
+    @Test
+    fun resumesTrackingInstagramAfterThirtyMinuteIdleGap() {
+        val tracker = ForegroundEventTracker()
+        val tenMinutesMs = 10 * 60_000L
+        val thirtyMinutesMs = 30 * 60_000L
+
+        // User watches Instagram for 10 min, then locks screen
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 1_000L),
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, tenMinutesMs)
+            ),
+            nowMillis = tenMinutesMs + 4_000L
+        )
+        assertNull(tracker.activePackage)
+
+        // 30 minutes idle passes -> stale reset + lookback finds user unlocking straight back into Instagram
+        tracker.reset()
+        val resumeAt = tenMinutesMs + thirtyMinutesMs
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, tenMinutesMs),
+                SampledEvent("com.google.android.apps.nexuslauncher", "Launcher", EventKind.RESUMED, resumeAt - 2_000L),
+                SampledEvent("com.google.android.apps.nexuslauncher", "Launcher", EventKind.PAUSED, resumeAt - 500L),
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, resumeAt)
+            ),
+            nowMillis = resumeAt + 1_000L
+        )
+        assertEquals("com.instagram.android", tracker.activePackage)
+    }
+
+    @Test
+    fun estimatesRecoveredForegroundSecondsExcludingScreenOff() {
+        val events = sequenceOf(
+            SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 10_000L),
+            SampledEvent("android", null, EventKind.SCREEN_OFF, 20_000L),
+            SampledEvent("android", null, EventKind.SCREEN_ON, 100_000L),
+            SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 105_000L)
+        )
+        val recovered = ForegroundEventTracker.estimateCurrentStintSeconds(
+            events = events,
+            targetPackage = "com.instagram.android",
+            nowMillis = 150_000L,
+            sinceTimestampMillis = 120_000L
+        )
+        // Should only count from sinceTimestampMillis (120_000L) to 150_000L = 30s
+        assertEquals(30, recovered)
     }
 }

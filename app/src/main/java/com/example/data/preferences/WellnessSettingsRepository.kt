@@ -44,6 +44,11 @@ class WellnessSettingsRepository(private val context: Context) {
         val WEB_BREAK_END_TIMESTAMP = longPreferencesKey("web_break_end_timestamp")
         val WEB_BREAK_DURATION_SNAPSHOT_SECONDS = intPreferencesKey("web_break_duration_snapshot_seconds")
         val LAST_BROKEN_WEB_LABEL = stringPreferencesKey("last_broken_web_label")
+        val ACTIVE_SESSION_PACKAGE = stringPreferencesKey("active_session_package")
+        val ACTIVE_SESSION_APP_NAME = stringPreferencesKey("active_session_app_name")
+        val ACTIVE_SESSION_ELAPSED_SECONDS = intPreferencesKey("active_session_elapsed_seconds")
+        val ACTIVE_SESSION_UPDATED_AT_MILLIS = longPreferencesKey("active_session_updated_at_millis")
+        val STRICT_KEEP_ALIVE_ENABLED = booleanPreferencesKey("strict_keep_alive_enabled")
     }
 
     val settingsFlow: Flow<WellnessSettings> = context.wellnessDataStore.data
@@ -79,7 +84,12 @@ class WellnessSettingsRepository(private val context: Context) {
                 webBreakDurationMinutes = (prefs[Keys.WEB_BREAK_DURATION_MINUTES] ?: 5).coerceIn(1, 180),
                 webBreakEndTimestampMillis = prefs[Keys.WEB_BREAK_END_TIMESTAMP] ?: 0L,
                 webBreakDurationSnapshotSeconds = prefs[Keys.WEB_BREAK_DURATION_SNAPSHOT_SECONDS] ?: 300,
-                lastBrokenWebLabel = prefs[Keys.LAST_BROKEN_WEB_LABEL] ?: ""
+                lastBrokenWebLabel = prefs[Keys.LAST_BROKEN_WEB_LABEL] ?: "",
+                activeSessionPackage = prefs[Keys.ACTIVE_SESSION_PACKAGE] ?: "",
+                activeSessionAppName = prefs[Keys.ACTIVE_SESSION_APP_NAME] ?: "",
+                activeSessionElapsedSeconds = (prefs[Keys.ACTIVE_SESSION_ELAPSED_SECONDS] ?: 0).coerceAtLeast(0),
+                activeSessionUpdatedAtMillis = prefs[Keys.ACTIVE_SESSION_UPDATED_AT_MILLIS] ?: 0L,
+                strictKeepAliveEnabled = prefs[Keys.STRICT_KEEP_ALIVE_ENABLED] ?: true
             )
         }
 
@@ -161,7 +171,38 @@ class WellnessSettingsRepository(private val context: Context) {
         context.wellnessDataStore.edit {
             it[Keys.BREAK_END_TIMESTAMP] = 0L
             it[Keys.LAST_BROKEN_APP_NAME] = ""
+            it[Keys.ACTIVE_SESSION_PACKAGE] = ""
+            it[Keys.ACTIVE_SESSION_APP_NAME] = ""
+            it[Keys.ACTIVE_SESSION_ELAPSED_SECONDS] = 0
+            it[Keys.ACTIVE_SESSION_UPDATED_AT_MILLIS] = 0L
         }
+    }
+
+    suspend fun saveActiveSessionProgress(
+        packageName: String,
+        appName: String,
+        elapsedSeconds: Int,
+        updatedAtMillis: Long
+    ) {
+        context.wellnessDataStore.edit {
+            it[Keys.ACTIVE_SESSION_PACKAGE] = packageName
+            it[Keys.ACTIVE_SESSION_APP_NAME] = appName
+            it[Keys.ACTIVE_SESSION_ELAPSED_SECONDS] = elapsedSeconds.coerceAtLeast(0)
+            it[Keys.ACTIVE_SESSION_UPDATED_AT_MILLIS] = updatedAtMillis
+        }
+    }
+
+    suspend fun clearActiveSessionProgress() {
+        context.wellnessDataStore.edit {
+            it[Keys.ACTIVE_SESSION_PACKAGE] = ""
+            it[Keys.ACTIVE_SESSION_APP_NAME] = ""
+            it[Keys.ACTIVE_SESSION_ELAPSED_SECONDS] = 0
+            it[Keys.ACTIVE_SESSION_UPDATED_AT_MILLIS] = 0L
+        }
+    }
+
+    suspend fun setStrictKeepAliveEnabled(enabled: Boolean) {
+        context.wellnessDataStore.edit { it[Keys.STRICT_KEEP_ALIVE_ENABLED] = enabled }
     }
 
     suspend fun setWebGuardEnabled(enabled: Boolean) {
