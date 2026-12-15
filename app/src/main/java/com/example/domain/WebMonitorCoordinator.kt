@@ -337,6 +337,10 @@ class WebMonitorCoordinator(
                         themeMode = settings.themeMode,
                         accentPalette = settings.accentPalette,
                         onOverlayReady = {
+                            if (!isBrowserForeground()) {
+                                overlayController.dismissOverlay()
+                                return@showBreakOverlay
+                            }
                             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                                 addCategory(Intent.CATEGORY_HOME)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

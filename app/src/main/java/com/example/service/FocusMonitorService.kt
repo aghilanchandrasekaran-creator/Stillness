@@ -161,7 +161,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
                 tracker.processEvents(events.asSequence(), nowMillis = now)
             }
             if (tracker.activePackage == null && tracker.lastTransitionTimestampMillis == 0L) {
-                queryFallbackRecentPackageInfoStatic(usm, now)?.let { fallback ->
+                queryFallbackRecentPackageInfoStatic(usm, now, context.packageName)?.let { fallback ->
                     tracker.applyRecentStatsFallbackIfNeeded(
                         fallbackPackage = fallback.first,
                         fallbackLastTimeUsedMillis = fallback.second,
@@ -484,7 +484,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             }
 
             if (foregroundTracker.activePackage == null || foregroundTracker.hasPendingPause) {
-                val fallbackInfo = queryFallbackRecentPackageInfoStatic(usm, now)
+                val fallbackInfo = queryFallbackRecentPackageInfoStatic(usm, now, packageName)
                 if (fallbackInfo != null) {
                     foregroundTracker.applyRecentStatsFallbackIfNeeded(
                         fallbackPackage = fallbackInfo.first,
@@ -573,7 +573,11 @@ private fun querySampledEventsStatic(
     }.getOrNull()
 }
 
-private fun queryFallbackRecentPackageInfoStatic(usm: UsageStatsManager, now: Long): Pair<String, Long>? {
+private fun queryFallbackRecentPackageInfoStatic(
+    usm: UsageStatsManager,
+    now: Long,
+    ownPackageName: String
+): Pair<String, Long>? {
     return runCatching {
         val stats = usm.queryUsageStats(
             UsageStatsManager.INTERVAL_BEST,
@@ -585,7 +589,7 @@ private fun queryFallbackRecentPackageInfoStatic(usm: UsageStatsManager, now: Lo
         var bestAt = 0L
         stats?.forEach { stat ->
             val pkg = stat.packageName ?: return@forEach
-            if (pkg == "com.android.systemui" || pkg == "android") return@forEach
+            if (pkg == "com.android.systemui" || pkg == "android" || pkg == ownPackageName) return@forEach
             val lastActive = stat.lastTimeUsed
             if (lastActive >= recencyCutoff && lastActive > bestAt) {
                 bestAt = lastActive

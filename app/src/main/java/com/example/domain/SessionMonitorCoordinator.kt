@@ -112,6 +112,9 @@ class SessionMonitorCoordinator(
     @Volatile
     private var lastLockEnforcedElapsedMs: Long = 0L
 
+    @Volatile
+    private var lastObservedRawPackage: String? = null
+
     private val stateLock = Any()
 
     val lastPersistedSessionAtMillis: Long
@@ -187,6 +190,7 @@ class SessionMonitorCoordinator(
     fun onForegroundPackageObserved(packageName: String?, recoveredGapSeconds: Int = 0) {
         if (packageName == "com.android.systemui") return
 
+        lastObservedRawPackage = packageName
         isBrowserCurrentlyForeground = isBrowserPackage(packageName)
 
         if (isProtectedPaymentApp(packageName)) {
@@ -672,12 +676,17 @@ class SessionMonitorCoordinator(
             lastLockEnforcedElapsedMs = SystemClock.elapsedRealtime()
             currentForegroundPackage = null
             serviceBridge?.onBreakLockTriggered(activePkg)
-            enforceBreakPresentation(
-                appName = activeName,
-                remainingSeconds = breakSec,
-                totalSeconds = breakSec,
-                settings = settings
-            )
+            val livePkg = lastObservedRawPackage
+            val stillInTargetOrUnknown = livePkg == null || livePkg == activePkg || livePkg == context.packageName
+            if (stillInTargetOrUnknown) {
+                enforceBreakPresentation(
+                    appName = activeName,
+                    remainingSeconds = breakSec,
+                    totalSeconds = breakSec,
+                    settings = settings,
+                    targetLockedPackage = activePkg
+                )
+            }
         } else if (shouldPersistPeriodic) {
             settingsRepository.saveActiveSessionProgress(
                 packageName = activePkg,
@@ -741,16 +750,37 @@ class SessionMonitorCoordinator(
             appName = displayApp,
             remainingSeconds = remainingSec,
             totalSeconds = totalSec,
-            settings = settings
+            settings = settings,
+            targetLockedPackage = lockedPackage
         )
+    }
+
+    private fun isUnselectedAppNowForeground(targetLockedPackage: String?): Boolean {
+        val currentPkg = lastObservedRawPackage ?: return false
+        if (currentPkg == targetLockedPackage || currentPkg == context.packageName) return false
+        if (monitoredAppsMap.containsKey(currentPkg)) return false
+        val settings = currentSettings
+        val breakActive = settings.breakEndTimestampMillis > System.currentTimeMillis() ||
+            settings.webBreakEndTimestampMillis > System.currentTimeMillis()
+        if (breakActive && settings.lockSettingsDuringBreak &&
+            SettingsGuardHelper.isGuardedSettingsPackage(currentPkg)
+        ) {
+            return false
+        }
+        return true
     }
 
     private fun enforceBreakPresentation(
         appName: String,
         remainingSeconds: Int,
         totalSeconds: Int,
-        settings: WellnessSettings
+        settings: WellnessSettings,
+        targetLockedPackage: String? = null
     ) {
+        if (targetLockedPackage != null && isUnselectedAppNowForeground(targetLockedPackage)) {
+            overlayController.dismissOverlay()
+            return
+        }
         // Show break overlay first (satisfying Android 14/15 visible window check if granted),
         // then return watched app to Home and launch BreakLockActivity.
         overlayController.showBreakOverlay(
@@ -762,8 +792,12 @@ class SessionMonitorCoordinator(
             themeMode = settings.themeMode,
             accentPalette = settings.accentPalette,
             onOverlayReady = {
-                performHomeReturnCompat()
-                launchBreakLockActivity()
+                if (targetLockedPackage != null && isUnselectedAppNowForeground(targetLockedPackage)) {
+                    overlayController.dismissOverlay()
+                } else {
+                    performHomeReturnCompat()
+                    launchBreakLockActivity()
+                }
             }
         )
     }
@@ -816,8 +850,12 @@ class SessionMonitorCoordinator(
             themeMode = settings.themeMode,
             accentPalette = settings.accentPalette,
             onOverlayReady = {
-                performHomeReturnCompat()
-                launchBreakLockActivity()
+                if (isUnselectedAppNowForeground(lockedPackage)) {
+                    overlayController.dismissOverlay()
+                } else {
+                    performHomeReturnCompat()
+                    launchBreakLockActivity()
+                }
             }
         )
     }

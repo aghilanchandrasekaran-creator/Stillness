@@ -348,4 +348,89 @@ class ForegroundEventTrackerTest {
         // Should only count from sinceTimestampMillis (120_000L) to 150_000L = 30s
         assertEquals(30, recovered)
     }
+
+    @Test
+    fun doesNotResurrectLockedOutAppDuringPendingPauseOrTeardown() {
+        val tracker = ForegroundEventTracker()
+
+        // User watches Instagram, then break lock triggers at t=10_000L
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 1_000L)
+            ),
+            nowMillis = 10_000L
+        )
+        tracker.clearActiveOnLock("com.instagram.android", 10_000L)
+        assertNull(tracker.activePackage)
+
+        // Stray teardown RESUMED & INTERACTED within 1.5s lock grace must be ignored
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 10_400L),
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.INTERACTED, 10_600L)
+            ),
+            nowMillis = 10_800L
+        )
+        assertNull(tracker.activePackage)
+
+        // BreakLockActivity / Launcher opens and then pauses while user launches WhatsApp (hasPendingPause = true)
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.aistudio.stillness.qrzwkm", "BreakLockActivity", EventKind.RESUMED, 11_000L),
+                SampledEvent("com.aistudio.stillness.qrzwkm", "BreakLockActivity", EventKind.PAUSED, 13_000L)
+            ),
+            nowMillis = 13_500L
+        )
+        assertEquals("com.aistudio.stillness.qrzwkm", tracker.activePackage)
+        org.junit.Assert.assertTrue(tracker.hasPendingPause)
+
+        // Instagram's UsageStats.lastTimeUsed gets bumped while stopping in background at 13_200L..25_000L:
+        // must NEVER switch activePackage back to Instagram!
+        tracker.applyRecentStatsFallbackIfNeeded(
+            fallbackPackage = "com.instagram.android",
+            fallbackLastTimeUsedMillis = 13_200L,
+            nowMillis = 13_500L,
+            isInitialOrStale = false
+        )
+        assertEquals("com.aistudio.stillness.qrzwkm", tracker.activePackage)
+
+        // Even after BreakLockActivity pause confirms (activePackage == null), Instagram fallback up to 25s stays ignored
+        tracker.processEvents(emptySequence(), nowMillis = 16_500L)
+        assertNull(tracker.activePackage)
+        tracker.applyRecentStatsFallbackIfNeeded(
+            fallbackPackage = "com.instagram.android",
+            fallbackLastTimeUsedMillis = 20_000L,
+            nowMillis = 25_000L,
+            isInitialOrStale = false
+        )
+        assertNull(tracker.activePackage)
+
+        // Opening WhatsApp or Firefox tracks cleanly without falling back to Instagram
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.whatsapp", "HomeActivity", EventKind.RESUMED, 25_500L)
+            ),
+            nowMillis = 26_000L
+        )
+        assertEquals("com.whatsapp", tracker.activePackage)
+
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.whatsapp", "HomeActivity", EventKind.PAUSED, 28_000L),
+                SampledEvent("org.mozilla.firefox", "App", EventKind.RESUMED, 28_200L)
+            ),
+            nowMillis = 29_000L
+        )
+        assertEquals("org.mozilla.firefox", tracker.activePackage)
+
+        // A genuine subsequent RESUMED of Instagram after 1.5s lock grace DOES reactivate tracking (for break re-lock)
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("org.mozilla.firefox", "App", EventKind.PAUSED, 35_000L),
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 35_500L)
+            ),
+            nowMillis = 36_000L
+        )
+        assertEquals("com.instagram.android", tracker.activePackage)
+    }
 }

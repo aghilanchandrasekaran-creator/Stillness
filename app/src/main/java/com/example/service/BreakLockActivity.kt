@@ -162,6 +162,17 @@ class BreakLockActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        (application as StillnessApplication).overlayController.dismissOverlay()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as StillnessApplication).overlayController.dismissOverlay()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
