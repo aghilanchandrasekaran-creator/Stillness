@@ -160,13 +160,13 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             querySampledEventsStatic(usm, start, now)?.let { events ->
                 tracker.processEvents(events.asSequence(), nowMillis = now)
             }
-            if (tracker.activePackage == null || tracker.hasPendingPause) {
+            if (tracker.activePackage == null && tracker.lastTransitionTimestampMillis == 0L) {
                 queryFallbackRecentPackageInfoStatic(usm, now)?.let { fallback ->
                     tracker.applyRecentStatsFallbackIfNeeded(
                         fallbackPackage = fallback.first,
                         fallbackLastTimeUsedMillis = fallback.second,
                         nowMillis = now,
-                        isInitialOrStale = tracker.activePackage == null
+                        isInitialOrStale = true
                     )
                 }
             }
@@ -393,6 +393,12 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         runCatching { startActivity(homeIntent) }
     }
 
+    override fun onBreakLockTriggered(lockedPackage: String?) {
+        synchronized(pollLock) {
+            foregroundTracker.clearActiveOnLock(lockedPackage, System.currentTimeMillis())
+        }
+    }
+
     private fun computeIsActivelyInteractive(): Boolean {
         val screenOn = powerManager?.isInteractive ?: true
         val locked = keyguardManager?.isKeyguardLocked ?: false
@@ -574,17 +580,13 @@ private fun queryFallbackRecentPackageInfoStatic(usm: UsageStatsManager, now: Lo
             now - 6 * 60 * 60_000L,
             now
         )
-        val recencyCutoff = now - 30 * 60_000L
+        val recencyCutoff = now - 2 * 60_000L
         var bestPkg: String? = null
         var bestAt = 0L
         stats?.forEach { stat ->
             val pkg = stat.packageName ?: return@forEach
             if (pkg == "com.android.systemui" || pkg == "android") return@forEach
-            val lastActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                maxOf(stat.lastTimeUsed, stat.lastTimeVisible)
-            } else {
-                stat.lastTimeUsed
-            }
+            val lastActive = stat.lastTimeUsed
             if (lastActive >= recencyCutoff && lastActive > bestAt) {
                 bestAt = lastActive
                 bestPkg = pkg

@@ -362,6 +362,9 @@ class WellnessViewModel(
         val parsed = WebRuleParser.parse(rawUrlOrDomain) ?: return false
         viewModelScope.launch {
             wellnessRepository.addOrUpdateWebRule(parsed, mode)
+            if (webUiState.value.isWebGuardEnabled && WebGuardVpnService.isVpnConsentGranted(getApplication())) {
+                WebGuardVpnService.refreshTunnel(getApplication())
+            }
         }
         return true
     }
@@ -370,6 +373,9 @@ class WellnessViewModel(
         if (!enabled && webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
             wellnessRepository.setWebRuleEnabled(domain, enabled)
+            if (webUiState.value.isWebGuardEnabled && WebGuardVpnService.isVpnConsentGranted(getApplication())) {
+                WebGuardVpnService.refreshTunnel(getApplication())
+            }
         }
     }
 
@@ -377,6 +383,9 @@ class WellnessViewModel(
         if (webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
             wellnessRepository.setWebRuleMode(domain, mode)
+            if (webUiState.value.isWebGuardEnabled && WebGuardVpnService.isVpnConsentGranted(getApplication())) {
+                WebGuardVpnService.refreshTunnel(getApplication())
+            }
         }
     }
 

@@ -27,6 +27,7 @@ import kotlin.math.ceil
 
 interface FocusServiceBridge {
     fun performHomeReturn()
+    fun onBreakLockTriggered(lockedPackage: String?) {}
 }
 
 class SessionMonitorCoordinator(
@@ -102,6 +103,15 @@ class SessionMonitorCoordinator(
     @Volatile
     private var lastPersistedAtMillis: Long = 0L
 
+    @Volatile
+    private var isBrowserCurrentlyForeground: Boolean = false
+
+    @Volatile
+    private var lastLockEnforcedPackage: String? = null
+
+    @Volatile
+    private var lastLockEnforcedElapsedMs: Long = 0L
+
     private val stateLock = Any()
 
     val lastPersistedSessionAtMillis: Long
@@ -147,30 +157,81 @@ class SessionMonitorCoordinator(
         wakeTicker()
     }
 
+    fun isBrowserInForeground(): Boolean = isBrowserCurrentlyForeground
+
+    private fun isProtectedPaymentApp(packageName: String?): Boolean {
+        return packageName == "com.google.android.apps.nbu.paisa.user" ||
+            packageName == "com.google.android.apps.walletnfcrel"
+    }
+
+    private fun isBrowserPackage(packageName: String?): Boolean {
+        if (packageName == null) return false
+        val lower = packageName.lowercase()
+        return lower == "com.android.chrome" ||
+            lower.startsWith("com.chrome.") ||
+            lower == "com.sec.android.app.sbrowser" ||
+            lower == "org.mozilla.firefox" ||
+            lower == "org.mozilla.focus" ||
+            lower == "com.microsoft.emmx" ||
+            lower == "com.brave.browser" ||
+            lower == "com.opera.browser" ||
+            lower == "com.opera.mini.native" ||
+            lower == "com.duckduckgo.mobile.android" ||
+            lower == "com.hihonor.browser" ||
+            lower == "com.huawei.browser" ||
+            lower == "com.vivaldi.browser" ||
+            lower == "com.kiwibrowser.browser" ||
+            lower.contains("browser")
+    }
+
     fun onForegroundPackageObserved(packageName: String?, recoveredGapSeconds: Int = 0) {
         if (packageName == "com.android.systemui") return
+
+        isBrowserCurrentlyForeground = isBrowserPackage(packageName)
+
+        if (isProtectedPaymentApp(packageName)) {
+            currentForegroundPackage = null
+            overlayController.dismissOverlay()
+            return
+        }
 
         val settings = currentSettings
         val monitored = if (packageName != null) monitoredAppsMap[packageName] else null
         // Only retain monitored package names in memory; discard unmonitored/payment apps
         currentForegroundPackage = monitored?.packageName
 
-        if (monitored == null && packageName != null && packageName != context.packageName) {
-            overlayController.dismissOverlay()
-        }
-
         // Check active strict break cooldown first (app or web break)
         val now = System.currentTimeMillis()
         val isAppBreakActive = settings.breakEndTimestampMillis > now
         val isWebBreakActive = settings.webBreakEndTimestampMillis > now
+        val isGuardedSettings = (isAppBreakActive || isWebBreakActive) &&
+            settings.lockSettingsDuringBreak &&
+            SettingsGuardHelper.isGuardedSettingsPackage(packageName)
+
+        if (monitored == null && !isGuardedSettings && packageName != context.packageName) {
+            val elapsedSinceLock = SystemClock.elapsedRealtime() - lastLockEnforcedElapsedMs
+            if (packageName != null || lastLockEnforcedElapsedMs == 0L || elapsedSinceLock >= 1_500L) {
+                overlayController.dismissOverlay()
+            }
+        }
 
         if (isAppBreakActive || isWebBreakActive) {
             if (isAppBreakActive && monitored != null) {
-                enforceStrictBreakLock(monitored.appName)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (lastLockEnforcedPackage != monitored.packageName ||
+                    (nowElapsed - lastLockEnforcedElapsedMs) >= 1_800L
+                ) {
+                    enforceStrictBreakLock(monitored.appName, monitored.packageName)
+                }
                 return
             }
-            if (settings.lockSettingsDuringBreak && SettingsGuardHelper.isGuardedSettingsPackage(packageName)) {
-                enforceStrictBreakLock("Device Settings & App Protection")
+            if (isGuardedSettings) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (lastLockEnforcedPackage != packageName ||
+                    (nowElapsed - lastLockEnforcedElapsedMs) >= 1_800L
+                ) {
+                    enforceStrictBreakLock("Device Settings & App Protection", packageName)
+                }
                 return
             }
             if (isAppBreakActive) {
@@ -190,12 +251,18 @@ class SessionMonitorCoordinator(
             val usedOpens = wellnessRepository.effectiveDailyOpenCount(monitored)
             if (settings.maxDailyOpens > 0 && usedOpens >= settings.maxDailyOpens) {
                 resetTrackingState()
-                enforceDailyOpenLimitLock(
-                    appName = monitored.appName,
-                    usedOpens = usedOpens,
-                    maxOpens = settings.maxDailyOpens,
-                    settings = settings
-                )
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (lastLockEnforcedPackage != monitored.packageName ||
+                    (nowElapsed - lastLockEnforcedElapsedMs) >= 1_800L
+                ) {
+                    enforceDailyOpenLimitLock(
+                        lockedPackage = monitored.packageName,
+                        appName = monitored.appName,
+                        usedOpens = usedOpens,
+                        maxOpens = settings.maxDailyOpens,
+                        settings = settings
+                    )
+                }
                 return
             }
 
@@ -445,10 +512,6 @@ class SessionMonitorCoordinator(
                     themeMode = settings.themeMode,
                     accentPalette = settings.accentPalette
                 )
-                val fgPkg = currentForegroundPackage
-                if (fgPkg != null && monitoredAppsMap.containsKey(fgPkg)) {
-                    enforceStrictBreakLock(monitoredAppsMap[fgPkg]?.appName ?: "")
-                }
                 publishSnapshot()
                 return
             }
@@ -605,6 +668,10 @@ class SessionMonitorCoordinator(
                 playSound = settings.soundOnBreak,
                 vibrate = settings.vibrateOnBreak
             )
+            lastLockEnforcedPackage = activePkg
+            lastLockEnforcedElapsedMs = SystemClock.elapsedRealtime()
+            currentForegroundPackage = null
+            serviceBridge?.onBreakLockTriggered(activePkg)
             enforceBreakPresentation(
                 appName = activeName,
                 remainingSeconds = breakSec,
@@ -649,7 +716,12 @@ class SessionMonitorCoordinator(
         }
     }
 
-    private fun enforceStrictBreakLock(attemptedAppName: String) {
+    private fun enforceStrictBreakLock(attemptedAppName: String, lockedPackage: String? = null) {
+        lastLockEnforcedPackage = lockedPackage
+        lastLockEnforcedElapsedMs = SystemClock.elapsedRealtime()
+        currentForegroundPackage = null
+        serviceBridge?.onBreakLockTriggered(lockedPackage)
+
         val settings = currentSettings
         val now = System.currentTimeMillis()
         val isAppBreak = settings.breakEndTimestampMillis > now
@@ -710,11 +782,17 @@ class SessionMonitorCoordinator(
     }
 
     private fun enforceDailyOpenLimitLock(
+        lockedPackage: String,
         appName: String,
         usedOpens: Int,
         maxOpens: Int,
         settings: WellnessSettings
     ) {
+        lastLockEnforcedPackage = lockedPackage
+        lastLockEnforcedElapsedMs = SystemClock.elapsedRealtime()
+        currentForegroundPackage = null
+        serviceBridge?.onBreakLockTriggered(lockedPackage)
+
         dailyLimitLockActive = true
         dailyLimitLockAppName = appName
         dailyLimitUsedCount = usedOpens

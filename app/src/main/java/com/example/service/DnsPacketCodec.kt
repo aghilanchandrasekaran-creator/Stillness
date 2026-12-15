@@ -291,6 +291,151 @@ object DnsPacketCodec {
         }
     }
 
+    /**
+     * Immediately rejects UDP probes to QUIC/DoH (443) or DoQ (853) endpoints routed into
+     * the TUN using ICMP Port Unreachable so Chrome falls back instantly to filtered UDP/53.
+     */
+    fun buildUdpPortUnreachableIfApplicable(packet: ByteArray, length: Int): ByteArray? {
+        if (length < 28) return null
+        val version = (packet[0].toInt() ushr 4) and 0x0F
+
+        val ipHeaderLen: Int
+        val protocol: Int
+        val totalLen: Int
+        val srcIp: ByteArray
+        val dstIp: ByteArray
+
+        when (version) {
+            4 -> {
+                ipHeaderLen = (packet[0].toInt() and 0x0F) * 4
+                if (ipHeaderLen < 20 || length < ipHeaderLen + 8) return null
+                totalLen = readUShort(packet, 2).coerceAtMost(length)
+                if (totalLen < ipHeaderLen + 8) return null
+                protocol = packet[9].toInt() and 0xFF
+                if (protocol != 17) return null // UDP only
+                srcIp = packet.copyOfRange(12, 16)
+                dstIp = packet.copyOfRange(16, 20)
+            }
+            6 -> {
+                if (length < 48) return null
+                ipHeaderLen = 40
+                val payloadLen = readUShort(packet, 4)
+                totalLen = (40 + payloadLen).coerceAtMost(length)
+                if (totalLen < 48) return null
+                protocol = packet[6].toInt() and 0xFF
+                if (protocol != 17) return null // UDP only
+                srcIp = packet.copyOfRange(8, 24)
+                dstIp = packet.copyOfRange(24, 40)
+            }
+            else -> return null
+        }
+
+        val dstPort = readUShort(packet, ipHeaderLen + 2)
+        if (dstPort != 443 && dstPort != 853) return null
+
+        val quotedLen = minOf(totalLen, ipHeaderLen + 8)
+        return if (version == 6) {
+            wrapIpv6PortUnreachable(
+                srcIp = dstIp,
+                dstIp = srcIp,
+                originalPacket = packet,
+                quotedLen = quotedLen
+            )
+        } else {
+            wrapIpv4PortUnreachable(
+                srcIp = dstIp,
+                dstIp = srcIp,
+                originalPacket = packet,
+                quotedLen = quotedLen
+            )
+        }
+    }
+
+    private fun wrapIpv4PortUnreachable(
+        srcIp: ByteArray,
+        dstIp: ByteArray,
+        originalPacket: ByteArray,
+        quotedLen: Int
+    ): ByteArray {
+        val icmpLen = 8 + quotedLen
+        val totalLen = 20 + icmpLen
+        val packet = ByteArray(totalLen)
+        val buf = ByteBuffer.wrap(packet)
+
+        // Outer IPv4 header
+        buf.put(0x45.toByte())
+        buf.put(0x00)
+        buf.putShort(totalLen.toShort())
+        buf.putShort(0)
+        buf.putShort(0x4000.toShort())
+        buf.put(64.toByte())
+        buf.put(1.toByte()) // ICMP
+        buf.putShort(0)
+        buf.put(srcIp, 0, 4)
+        buf.put(dstIp, 0, 4)
+
+        val ipChecksum = onesComplementChecksum(packet, 0, 20)
+        packet[10] = ((ipChecksum ushr 8) and 0xFF).toByte()
+        packet[11] = (ipChecksum and 0xFF).toByte()
+
+        // ICMP Type 3 (Destination Unreachable), Code 3 (Port Unreachable)
+        buf.position(20)
+        buf.put(3.toByte())
+        buf.put(3.toByte())
+        buf.putShort(0) // Checksum placeholder
+        buf.putInt(0) // Unused
+        buf.put(originalPacket, 0, quotedLen)
+
+        val icmpChecksum = onesComplementChecksum(packet, 20, icmpLen)
+        packet[22] = ((icmpChecksum ushr 8) and 0xFF).toByte()
+        packet[23] = (icmpChecksum and 0xFF).toByte()
+
+        return packet
+    }
+
+    private fun wrapIpv6PortUnreachable(
+        srcIp: ByteArray,
+        dstIp: ByteArray,
+        originalPacket: ByteArray,
+        quotedLen: Int
+    ): ByteArray {
+        val icmpLen = 8 + quotedLen
+        val totalLen = 40 + icmpLen
+        val packet = ByteArray(totalLen)
+        val buf = ByteBuffer.wrap(packet)
+
+        // Outer IPv6 header
+        buf.put(0x60.toByte())
+        buf.put(0x00)
+        buf.putShort(0)
+        buf.putShort(icmpLen.toShort())
+        buf.put(58.toByte()) // Next header ICMPv6
+        buf.put(64.toByte())
+        buf.put(srcIp, 0, 16)
+        buf.put(dstIp, 0, 16)
+
+        // ICMPv6 Type 1 (Destination Unreachable), Code 4 (Port Unreachable)
+        buf.put(1.toByte())
+        buf.put(4.toByte())
+        buf.putShort(0) // Checksum placeholder
+        buf.putInt(0) // Unused
+        buf.put(originalPacket, 0, quotedLen)
+
+        val icmpChecksum = computeIpv6TransportChecksum(
+            srcIp = srcIp,
+            dstIp = dstIp,
+            protocol = 58L,
+            packet = packet,
+            transportOffset = 40,
+            transportLen = icmpLen,
+            zeroAsAllOnes = false
+        )
+        packet[42] = ((icmpChecksum ushr 8) and 0xFF).toByte()
+        packet[43] = (icmpChecksum and 0xFF).toByte()
+
+        return packet
+    }
+
     private fun wrapIpv4Udp(
         srcIp: ByteArray,
         dstIp: ByteArray,

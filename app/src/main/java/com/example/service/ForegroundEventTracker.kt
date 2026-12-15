@@ -130,6 +130,8 @@ class ForegroundEventTracker {
     private var lastResumeTimestampMillis: Long = 0L
     private var pendingPausePackage: String? = null
     private var pendingPauseAtMillis: Long = 0L
+    private var lastPausedPackage: String? = null
+    private var lastPausedAtMillis: Long = 0L
 
     val hasPendingPause: Boolean
         get() = pendingPausePackage != null && pendingPausePackage == activePackage
@@ -141,6 +143,28 @@ class ForegroundEventTracker {
         lastResumeTimestampMillis = 0L
         pendingPausePackage = null
         pendingPauseAtMillis = 0L
+        lastPausedPackage = null
+        lastPausedAtMillis = 0L
+    }
+
+    /**
+     * Immediately clears the tracked active package when Stillness enforces a break or daily-limit
+     * lock, preventing the 3-second pause confirmation window from keeping a blocked app "active"
+     * while the user switches to Home or an unselected app.
+     */
+    fun clearActiveOnLock(lockedPackage: String?, nowMillis: Long) {
+        if (lockedPackage == null || activePackage == lockedPackage || pendingPausePackage == lockedPackage) {
+            val clearedPkg = activePackage ?: lockedPackage
+            activePackage = null
+            activeClass = null
+            pendingPausePackage = null
+            pendingPauseAtMillis = 0L
+            if (clearedPkg != null) {
+                lastPausedPackage = clearedPkg
+                lastPausedAtMillis = maxOf(lastPausedAtMillis, nowMillis)
+            }
+            lastTransitionTimestampMillis = maxOf(lastTransitionTimestampMillis, nowMillis)
+        }
     }
 
     fun processEvents(events: Sequence<SampledEvent>, nowMillis: Long = 0L) {
@@ -148,6 +172,10 @@ class ForegroundEventTracker {
             when (event.kind) {
                 EventKind.SCREEN_OFF -> {
                     if (event.timestampMillis >= lastTransitionTimestampMillis) {
+                        if (activePackage != null) {
+                            lastPausedPackage = activePackage
+                            lastPausedAtMillis = event.timestampMillis
+                        }
                         activePackage = null
                         activeClass = null
                         pendingPausePackage = null
@@ -201,6 +229,14 @@ class ForegroundEventTracker {
                         }
                         pendingPausePackage = event.packageName
                         pendingPauseAtMillis = event.timestampMillis
+                    } else if (
+                        activePackage == null &&
+                        event.timestampMillis > lastTransitionTimestampMillis &&
+                        (event.timestampMillis - lastResumeTimestampMillis) > DYING_TASK_PAUSE_GRACE_MS
+                    ) {
+                        lastPausedPackage = event.packageName
+                        lastPausedAtMillis = maxOf(lastPausedAtMillis, event.timestampMillis)
+                        lastTransitionTimestampMillis = event.timestampMillis
                     }
                 }
 
@@ -214,6 +250,8 @@ class ForegroundEventTracker {
             pendingPausePackage == activePackage &&
             (nowMillis - pendingPauseAtMillis) >= PAUSE_CONFIRM_DELAY_MS
         ) {
+            lastPausedPackage = pendingPausePackage
+            lastPausedAtMillis = pendingPauseAtMillis
             activePackage = null
             activeClass = null
             lastTransitionTimestampMillis = maxOf(lastTransitionTimestampMillis, pendingPauseAtMillis)
@@ -242,17 +280,13 @@ class ForegroundEventTracker {
         }
         val clampedUsedAt = fallbackLastTimeUsedMillis.coerceAtMost(nowMillis)
 
-        // If the same app has an unconfirmed pause, newer UsageStats visibility/recency cancels it
+        // Never use UsageStats recency/visibility to cancel a pending pause of the same app,
+        // because Android updates lastTimeUsed/lastTimeVisible when an Activity stops/closes.
         if (hasPendingPause && fallbackPackage == activePackage) {
-            if (clampedUsedAt > pendingPauseAtMillis && (nowMillis - clampedUsedAt) <= RECENT_FALLBACK_MAX_AGE_MS) {
-                pendingPausePackage = null
-                pendingPauseAtMillis = 0L
-                lastTransitionTimestampMillis = maxOf(lastTransitionTimestampMillis, clampedUsedAt)
-            }
             return
         }
 
-        // Allow switching away when another non-IME app has newer UsageStats visibility/recency
+        // Allow switching away when another non-IME app has newer UsageStats recency
         if (activePackage != null && fallbackPackage != activePackage) {
             val referenceTs = if (hasPendingPause) pendingPauseAtMillis else lastTransitionTimestampMillis
             if (
@@ -260,6 +294,10 @@ class ForegroundEventTracker {
                 clampedUsedAt > referenceTs &&
                 (nowMillis - clampedUsedAt) <= RECENT_FALLBACK_MAX_AGE_MS
             ) {
+                if (hasPendingPause) {
+                    lastPausedPackage = activePackage
+                    lastPausedAtMillis = pendingPauseAtMillis
+                }
                 activePackage = fallbackPackage
                 activeClass = null
                 pendingPausePackage = null
@@ -273,12 +311,21 @@ class ForegroundEventTracker {
             return
         }
 
-        if (isInitialOrStale) {
-            activePackage = fallbackPackage
-            activeClass = null
-            pendingPausePackage = null
-            pendingPauseAtMillis = 0L
-            lastTransitionTimestampMillis = clampedUsedAt
+        // If the candidate package was just paused/locked, ignore closing timestamp updates within 3 seconds
+        if (fallbackPackage == lastPausedPackage && (clampedUsedAt - lastPausedAtMillis) <= PAUSE_CONFIRM_DELAY_MS) {
+            return
+        }
+
+        // Only accept initial/stale fallback unconditionally when UsageEvents returned no transitions at all.
+        // Once a PAUSED/SCREEN_OFF transition has been observed, never resurrect an older closed app.
+        if (isInitialOrStale && lastTransitionTimestampMillis == 0L) {
+            if ((nowMillis - clampedUsedAt) <= RECENT_FALLBACK_MAX_AGE_MS) {
+                activePackage = fallbackPackage
+                activeClass = null
+                pendingPausePackage = null
+                pendingPauseAtMillis = 0L
+                lastTransitionTimestampMillis = clampedUsedAt
+            }
         } else if (
             clampedUsedAt > lastTransitionTimestampMillis &&
             (nowMillis - clampedUsedAt) <= RECENT_FALLBACK_MAX_AGE_MS

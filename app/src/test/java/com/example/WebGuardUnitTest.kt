@@ -2,6 +2,7 @@ package com.example
 
 import com.example.domain.WebRuleParser
 import com.example.service.DnsPacketCodec
+import com.example.service.WebGuardVpnService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -184,6 +185,62 @@ class WebGuardUnitTest {
         assertNull(DnsPacketCodec.buildTcpRstIfApplicable(httpSyn, httpSyn.size))
     }
 
+    @Test
+    fun udpPortUnreachableRejectsQuicAndDoqPortsOnly() {
+        val quic443 = wrapSampleIpv4Udp(
+            srcIp = byteArrayOf(10, 111, 222.toByte(), 1),
+            dstIp = byteArrayOf(8, 8, 8, 8),
+            srcPort = 51000,
+            dstPort = 443,
+            payload = ByteArray(24)
+        )
+        val icmpV4 = DnsPacketCodec.buildUdpPortUnreachableIfApplicable(quic443, quic443.size)
+        assertNotNull(icmpV4)
+        // Outer IPv4 ICMP (protocol 1), Type 3 Code 3, quoting 20 + 8 = 28 bytes
+        assertEquals(1, icmpV4!![9].toInt() and 0xFF)
+        assertEquals(3, icmpV4[20].toInt() and 0xFF)
+        assertEquals(3, icmpV4[21].toInt() and 0xFF)
+        assertEquals(20 + 8 + 28, icmpV4.size)
+
+        // UDP port 53 (standard DNS) and port 80 must be ignored by ICMP rejector
+        val dns53 = wrapSampleIpv4Udp(
+            srcIp = byteArrayOf(10, 111, 222.toByte(), 1),
+            dstIp = byteArrayOf(10, 111, 222.toByte(), 2),
+            srcPort = 51000,
+            dstPort = 53,
+            payload = buildSampleDnsQuery("reddit.com")
+        )
+        assertNull(DnsPacketCodec.buildUdpPortUnreachableIfApplicable(dns53, dns53.size))
+
+        // IPv6 UDP/853 (DoQ) produces ICMPv6 Type 1 Code 4 (nextHeader = 58)
+        val quicV6 = wrapSampleIpv6Udp(
+            srcIp = ByteArray(16) { if (it == 15) 1 else 0 },
+            dstIp = ByteArray(16) { if (it == 0) 0x20 else if (it == 15) 8 else 0 },
+            srcPort = 52000,
+            dstPort = 853,
+            payload = ByteArray(20)
+        )
+        val icmpV6 = DnsPacketCodec.buildUdpPortUnreachableIfApplicable(quicV6, quicV6.size)
+        assertNotNull(icmpV6)
+        assertEquals(58, icmpV6!![6].toInt() and 0xFF)
+        assertEquals(1, icmpV6[40].toInt() and 0xFF)
+        assertEquals(4, icmpV6[41].toInt() and 0xFF)
+        assertEquals(40 + 8 + 48, icmpV6.size)
+    }
+
+    @Test
+    fun dohCanaryAndBootstrapDomainsBlockEncryptedResolverDiscoveryWithoutAffectingWebsites() {
+        assertTrue(WebGuardVpnService.isDohCanaryOrBootstrapDomain("use-application-dns.net"))
+        assertTrue(WebGuardVpnService.isDohCanaryOrBootstrapDomain("chrome.cloudflare-dns.com"))
+        assertTrue(WebGuardVpnService.isDohCanaryOrBootstrapDomain("dns.google"))
+        assertTrue(WebGuardVpnService.isDohCanaryOrBootstrapDomain("_dns.resolver.arpa"))
+        assertTrue(WebGuardVpnService.isDohCanaryOrBootstrapDomain("abc123.dns.nextdns.io"))
+
+        assertFalse(WebGuardVpnService.isDohCanaryOrBootstrapDomain("www.google.com"))
+        assertFalse(WebGuardVpnService.isDohCanaryOrBootstrapDomain("reddit.com"))
+        assertFalse(WebGuardVpnService.isDohCanaryOrBootstrapDomain("www.cloudflare.com"))
+    }
+
     private fun buildSampleDnsQuery(domain: String, qtype: Int = 1): ByteArray {
         val labels = domain.split('.')
         val bodySize = labels.sumOf { 1 + it.length } + 1 + 4
@@ -227,6 +284,33 @@ class WebGuardUnitTest {
         buf.put(64.toByte())
         buf.put(17.toByte())
         buf.putShort(0)
+        buf.put(srcIp)
+        buf.put(dstIp)
+        buf.putShort(srcPort.toShort())
+        buf.putShort(dstPort.toShort())
+        buf.putShort(udpLen.toShort())
+        buf.putShort(0)
+        buf.put(payload)
+        return packet
+    }
+
+    private fun wrapSampleIpv6Udp(
+        srcIp: ByteArray,
+        dstIp: ByteArray,
+        srcPort: Int,
+        dstPort: Int,
+        payload: ByteArray
+    ): ByteArray {
+        val udpLen = 8 + payload.size
+        val totalLen = 40 + udpLen
+        val packet = ByteArray(totalLen)
+        val buf = ByteBuffer.wrap(packet)
+        buf.put(0x60.toByte())
+        buf.put(0x00)
+        buf.putShort(0)
+        buf.putShort(udpLen.toShort())
+        buf.put(17.toByte()) // UDP
+        buf.put(64.toByte())
         buf.put(srcIp)
         buf.put(dstIp)
         buf.putShort(srcPort.toShort())

@@ -37,7 +37,6 @@ object SettingsGuardHelper {
         if (packageName == null || packageName.isBlank()) return false
         val lower = packageName.lowercase()
         return GUARDED_PACKAGES.contains(lower) ||
-            lower.endsWith(".settings") ||
             lower.endsWith(".packageinstaller")
     }
 }

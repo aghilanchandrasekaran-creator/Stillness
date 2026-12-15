@@ -41,6 +41,7 @@ class WebGuardVpnService : VpnService() {
 
     companion object {
         private const val ACTION_STOP = "com.example.action.STOP_WEB_VPN"
+        private const val ACTION_REFRESH = "com.example.action.REFRESH_WEB_VPN"
         private const val TUN_IPV4_ADDRESS = "10.111.222.1"
         private const val TUN_IPV4_DNS = "10.111.222.2"
         private const val TUN_IPV6_ADDRESS = "fd00:1:fd00::1"
@@ -48,28 +49,107 @@ class WebGuardVpnService : VpnService() {
         private const val TIMED_DOMAIN_MAX_TTL_SECONDS = 15
         private const val UPSTREAM_TIMEOUT_MS = 1200
         private const val DNS_CACHE_TTL_MS = 5_000L
-        private const val FIREFOX_DOH_CANARY_DOMAIN = "use-application-dns.net"
+
+        internal val DOH_CANARY_AND_BOOTSTRAP_DOMAINS = setOf(
+            "use-application-dns.net",
+            "_dns.resolver.arpa",
+            "dns.google",
+            "dns.google.com",
+            "cloudflare-dns.com",
+            "chrome.cloudflare-dns.com",
+            "mozilla.cloudflare-dns.com",
+            "security.cloudflare-dns.com",
+            "family.cloudflare-dns.com",
+            "one.one.one.one",
+            "1dot1dot1dot1.cloudflare-dns.com",
+            "dns.quad9.net",
+            "dns9.quad9.net",
+            "dns10.quad9.net",
+            "dns11.quad9.net",
+            "doh.opendns.com",
+            "dns.opendns.com",
+            "doh.familyshield.opendns.com",
+            "dns.adguard.com",
+            "dns.adguard-dns.com",
+            "family.adguard-dns.com",
+            "unfiltered.adguard-dns.com",
+            "dns.nextdns.io",
+            "doh.cleanbrowsing.org",
+            "dns.switch.ch",
+            "doh.dns.sb",
+            "dns.alidns.com",
+            "doh.pub",
+            "dns.pub",
+            "mask.icloud.com",
+            "mask-h2.icloud.com"
+        )
+
+        internal fun isDohCanaryOrBootstrapDomain(queryDomain: String): Boolean {
+            val clean = queryDomain.trim().trimEnd('.').lowercase()
+            if (clean.isEmpty()) return false
+            return DOH_CANARY_AND_BOOTSTRAP_DOMAINS.any { canary ->
+                clean == canary || clean.endsWith(".$canary")
+            }
+        }
 
         private val PUBLIC_IPV4_DNS_ROUTES = listOf(
+            // Cloudflare & Chrome DoH CDN endpoints
             "1.1.1.1",
             "1.0.0.1",
+            "1.1.1.2",
+            "1.0.0.2",
+            "1.1.1.3",
+            "1.0.0.3",
+            "104.16.248.249",
+            "104.16.249.249",
+            "104.16.132.229",
+            "104.16.133.229",
+            // Google Public DNS
             "8.8.8.8",
             "8.8.4.4",
+            // Quad9
             "9.9.9.9",
             "149.112.112.112",
+            "9.9.9.10",
+            "149.112.112.10",
+            "9.9.9.11",
+            "149.112.112.111",
+            // OpenDNS
             "208.67.222.222",
             "208.67.220.220",
+            "208.67.222.123",
+            "208.67.220.123",
+            // AdGuard
             "94.140.14.14",
-            "94.140.15.15"
+            "94.140.15.15",
+            "94.140.14.15",
+            "94.140.15.16",
+            // NextDNS / CleanBrowsing
+            "45.90.28.0",
+            "45.90.30.0",
+            "185.228.168.9",
+            "185.228.169.9"
         )
 
         private val PUBLIC_IPV6_DNS_ROUTES = listOf(
             "2606:4700:4700::1111",
             "2606:4700:4700::1001",
+            "2606:4700:4700::1112",
+            "2606:4700:4700::1002",
+            "2606:4700:4700::1113",
+            "2606:4700:4700::1003",
+            "2606:4700::6810:f8f9",
+            "2606:4700::6810:f9f9",
             "2001:4860:4860::8888",
             "2001:4860:4860::8844",
             "2620:fe::fe",
-            "2620:fe::9"
+            "2620:fe::9",
+            "2620:fe::10",
+            "2620:fe::11",
+            "2620:119:35::35",
+            "2620:119:53::53",
+            "2a10:50c0::ad1:ff",
+            "2a10:50c0::ad2:ff"
         )
 
         private val DISALLOWED_PAYMENT_PACKAGES = listOf(
@@ -104,6 +184,14 @@ class WebGuardVpnService : VpnService() {
                 }
             }
         }
+
+        fun refreshTunnel(context: Context) {
+            if (!isRunning || !isVpnConsentGranted(context)) return
+            val intent = Intent(context, WebGuardVpnService::class.java).apply {
+                action = ACTION_REFRESH
+            }
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -114,6 +202,9 @@ class WebGuardVpnService : VpnService() {
 
     @Volatile
     private var currentTunnelHasIpv6: Boolean = false
+
+    @Volatile
+    private var routedUnderlyingPublicDns: Set<String> = emptySet()
 
     @Volatile
     private var cachedUpstreamDns: List<InetAddress> = emptyList()
@@ -135,8 +226,9 @@ class WebGuardVpnService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
+        val forceRefresh = intent?.action == ACTION_REFRESH
         synchronized(tunnelLifecycleLock) {
-            if (vpnInterface == null || tunnelJob?.isActive != true || !isTunnelLoopAlive) {
+            if (forceRefresh || vpnInterface == null || tunnelJob?.isActive != true || !isTunnelLoopAlive) {
                 teardownTunnelInternal()
                 establishAndRunTunnel()
             } else {
@@ -185,43 +277,20 @@ class WebGuardVpnService : VpnService() {
     }
 
     private fun establishAndRunTunnel() {
-        val enableIpv6 = hasUnderlyingIpv6Connectivity()
-        currentTunnelHasIpv6 = enableIpv6
+        val wantIpv6 = hasUnderlyingIpv6Connectivity()
+        val dynamicPublicDns = discoverUnderlyingPublicDnsAddresses()
+        routedUnderlyingPublicDns = dynamicPublicDns.mapNotNull { it.hostAddress }.toSet()
         cachedUpstreamDns = emptyList()
         cachedUpstreamAtMs = 0L
 
-        val builder = Builder()
-            .setSession("Stillness Web Shield")
-            .setMtu(1500)
-            .setBlocking(true)
-            .addAddress(TUN_IPV4_ADDRESS, 32)
-            .addDnsServer(TUN_IPV4_DNS)
-            .addRoute(TUN_IPV4_DNS, 32)
-
-        for (resolverIp in PUBLIC_IPV4_DNS_ROUTES) {
-            runCatching { builder.addRoute(resolverIp, 32) }
+        var enableIpv6 = wantIpv6
+        var pfd = runCatching { buildTunnelBuilder(enableIpv6, dynamicPublicDns).establish() }.getOrNull()
+        if (pfd == null && enableIpv6) {
+            enableIpv6 = false
+            pfd = runCatching { buildTunnelBuilder(false, dynamicPublicDns).establish() }.getOrNull()
         }
+        currentTunnelHasIpv6 = enableIpv6
 
-        if (enableIpv6) {
-            builder
-                .addAddress(TUN_IPV6_ADDRESS, 128)
-                .addDnsServer(TUN_IPV6_DNS)
-                .addRoute(TUN_IPV6_DNS, 128)
-            for (resolverIp6 in PUBLIC_IPV6_DNS_ROUTES) {
-                runCatching { builder.addRoute(resolverIp6, 128) }
-            }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-        }
-
-        runCatching { builder.addDisallowedApplication(packageName) }
-        for (paymentPkg in DISALLOWED_PAYMENT_PACKAGES) {
-            runCatching { builder.addDisallowedApplication(paymentPkg) }
-        }
-
-        val pfd = runCatching { builder.establish() }.getOrNull()
         val app = application as StillnessApplication
         if (pfd == null) {
             isRunning = false
@@ -275,6 +344,53 @@ class WebGuardVpnService : VpnService() {
         }
     }
 
+    private fun buildTunnelBuilder(
+        enableIpv6: Boolean,
+        dynamicPublicDns: List<InetAddress>
+    ): Builder {
+        val builder = Builder()
+            .setSession("Stillness Web Shield")
+            .setMtu(1500)
+            .setBlocking(true)
+            .addAddress(TUN_IPV4_ADDRESS, 32)
+            .addDnsServer(TUN_IPV4_DNS)
+            .addRoute(TUN_IPV4_DNS, 32)
+
+        for (resolverIp in PUBLIC_IPV4_DNS_ROUTES) {
+            runCatching { builder.addRoute(resolverIp, 32) }
+        }
+        for (dns in dynamicPublicDns) {
+            if (dns is Inet4Address) {
+                runCatching { builder.addRoute(dns, 32) }
+            }
+        }
+
+        if (enableIpv6) {
+            builder
+                .addAddress(TUN_IPV6_ADDRESS, 128)
+                .addDnsServer(TUN_IPV6_DNS)
+                .addRoute(TUN_IPV6_DNS, 128)
+            for (resolverIp6 in PUBLIC_IPV6_DNS_ROUTES) {
+                runCatching { builder.addRoute(resolverIp6, 128) }
+            }
+            for (dns in dynamicPublicDns) {
+                if (dns is Inet6Address) {
+                    runCatching { builder.addRoute(dns, 128) }
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+
+        runCatching { builder.addDisallowedApplication(packageName) }
+        for (paymentPkg in DISALLOWED_PAYMENT_PACKAGES) {
+            runCatching { builder.addDisallowedApplication(paymentPkg) }
+        }
+        return builder
+    }
+
     private fun isTransientReadError(error: Throwable): Boolean {
         if (error is InterruptedIOException) return true
         var cause: Throwable? = error
@@ -302,11 +418,18 @@ class WebGuardVpnService : VpnService() {
             return
         }
 
+        // Reject QUIC/DoH/DoQ UDP attempts (ports 443/853) immediately via ICMP Port Unreachable
+        val udpUnreachable = DnsPacketCodec.buildUdpPortUnreachableIfApplicable(packet, length)
+        if (udpUnreachable != null) {
+            writePacket(output, udpUnreachable)
+            return
+        }
+
         val parsed = DnsPacketCodec.parseUdpDnsPacket(packet, length) ?: return
         val coordinator = (application as StillnessApplication).webCoordinator
         coordinator.recordQueryProcessed()
 
-        val responseDns: ByteArray = if (parsed.queryDomain == FIREFOX_DOH_CANARY_DOMAIN) {
+        val responseDns: ByteArray = if (isDohCanaryOrBootstrapDomain(parsed.queryDomain)) {
             DnsPacketCodec.buildNxDomainDnsPayload(
                 queryPayload = parsed.dnsPayload,
                 questionEndOffset = parsed.questionEndOffset
@@ -427,6 +550,32 @@ class WebGuardVpnService : VpnService() {
         return result.distinct()
     }
 
+    private fun discoverUnderlyingPublicDnsAddresses(): List<InetAddress> {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return emptyList()
+        val found = ArrayList<InetAddress>(8)
+        @Suppress("DEPRECATION")
+        for (network in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(network) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            val linkProps = cm.getLinkProperties(network) ?: continue
+            for (dns in linkProps.dnsServers) {
+                if (dns.isLoopbackAddress ||
+                    dns.isLinkLocalAddress ||
+                    dns.isSiteLocalAddress ||
+                    dns.isAnyLocalAddress ||
+                    dns.isMulticastAddress
+                ) {
+                    continue
+                }
+                val ip = dns.hostAddress ?: continue
+                if (ip == TUN_IPV4_DNS || ip == TUN_IPV6_DNS) continue
+                found.add(dns)
+            }
+        }
+        return found.distinct()
+    }
+
     private fun hasUnderlyingIpv6Connectivity(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         @Suppress("DEPRECATION")
@@ -435,14 +584,14 @@ class WebGuardVpnService : VpnService() {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
             val linkProps = cm.getLinkProperties(network) ?: continue
-            val hasGlobalV6Addr = linkProps.linkAddresses.any { linkAddr ->
+            val hasV6Addr = linkProps.linkAddresses.any { linkAddr ->
                 val addr = linkAddr.address
-                addr is Inet6Address && !addr.isLinkLocalAddress && !addr.isLoopbackAddress
+                addr is Inet6Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress
             }
-            val hasV6Dns = linkProps.dnsServers.any { dns ->
-                dns is Inet6Address && !dns.isLinkLocalAddress && !dns.isLoopbackAddress
+            val hasAnyV6Dns = linkProps.dnsServers.any { dns ->
+                dns is Inet6Address && !dns.isLoopbackAddress
             }
-            if (hasGlobalV6Addr && hasV6Dns) return true
+            if (hasV6Addr || hasAnyV6Dns) return true
         }
         return false
     }
@@ -484,10 +633,11 @@ class WebGuardVpnService : VpnService() {
 
         if (!isRunning) return
         val ipv6Now = hasUnderlyingIpv6Connectivity()
-        if (ipv6Now != currentTunnelHasIpv6) {
+        val publicDnsNow = discoverUnderlyingPublicDnsAddresses().mapNotNull { it.hostAddress }.toSet()
+        if (ipv6Now != currentTunnelHasIpv6 || publicDnsNow != routedUnderlyingPublicDns) {
             serviceScope.launch {
                 synchronized(tunnelLifecycleLock) {
-                    if (isRunning && ipv6Now != currentTunnelHasIpv6) {
+                    if (isRunning && (ipv6Now != currentTunnelHasIpv6 || publicDnsNow != routedUnderlyingPublicDns)) {
                         teardownTunnelInternal()
                         establishAndRunTunnel()
                     }

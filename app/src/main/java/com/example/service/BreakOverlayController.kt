@@ -37,6 +37,7 @@ class BreakOverlayController(private val context: Context) {
     private var noteTextView: TextView? = null
 
     private var appliedStyleKey: Pair<Boolean, AppAccentPalette>? = null
+    private val overlayGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun showBreakOverlay(
         appName: String,
@@ -48,7 +49,9 @@ class BreakOverlayController(private val context: Context) {
         accentPalette: AppAccentPalette = AppAccentPalette.SAGE,
         onOverlayReady: (() -> Unit)? = null
     ) {
+        val requestGen = overlayGeneration.get()
         mainHandler.post {
+            if (requestGen != overlayGeneration.get()) return@post
             if (!Settings.canDrawOverlays(context)) {
                 onOverlayReady?.invoke()
                 return@post
@@ -72,7 +75,9 @@ class BreakOverlayController(private val context: Context) {
         themeMode: AppThemeMode = AppThemeMode.DARK,
         accentPalette: AppAccentPalette = AppAccentPalette.SAGE
     ) {
+        val requestGen = overlayGeneration.get()
         mainHandler.post {
+            if (requestGen != overlayGeneration.get()) return@post
             if (overlayView != null) {
                 applyStyle(themeMode, accentPalette)
                 bindContent(appName, remainingSeconds, reminderMessage, showEyeCareTips)
@@ -90,7 +95,9 @@ class BreakOverlayController(private val context: Context) {
         accentPalette: AppAccentPalette = AppAccentPalette.SAGE,
         onOverlayReady: (() -> Unit)? = null
     ) {
+        val requestGen = overlayGeneration.get()
         mainHandler.post {
+            if (requestGen != overlayGeneration.get()) return@post
             if (!Settings.canDrawOverlays(context)) {
                 onOverlayReady?.invoke()
                 return@post
@@ -114,6 +121,7 @@ class BreakOverlayController(private val context: Context) {
     }
 
     fun dismissOverlay() {
+        overlayGeneration.incrementAndGet()
         mainHandler.post {
             overlayView?.let { view ->
                 runCatching { windowManager.removeView(view) }

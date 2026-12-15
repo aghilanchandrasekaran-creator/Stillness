@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,7 +87,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.preferences.AppAccentPalette
 import com.example.data.preferences.AppThemeMode
 import com.example.ui.WellnessUiState
@@ -163,17 +167,18 @@ fun SettingsScreen(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background),
         contentAlignment = Alignment.TopCenter
     ) {
+        val horizontalInset = if (maxWidth < 380.dp) 16.dp else 20.dp
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = horizontalInset, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "settings_header") {
@@ -535,7 +540,8 @@ fun SettingsScreen(
                                     },
                                     color = tokens.textSecondary,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -719,7 +725,8 @@ fun SettingsScreen(
                                     text = "Reset Today's Open Counts",
                                     color = tokens.textSecondary,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -780,14 +787,15 @@ fun SettingsScreen(
                                 onClick = onResetReminderMessage,
                                 enabled = !locked,
                                 border = BorderStroke(1.dp, tokens.border),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(
                                     text = "Reset Default",
                                     color = tokens.textSecondary,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Button(
@@ -797,7 +805,7 @@ fun SettingsScreen(
                                     containerColor = tokens.primary,
                                     contentColor = tokens.onPrimary
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("save_reminder_button")
@@ -805,7 +813,8 @@ fun SettingsScreen(
                                 Text(
                                     text = "Save Message",
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -973,7 +982,17 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "settings_bottom_spacer") { Spacer(modifier = Modifier.height(12.dp)) }
+            item(key = "settings_version_footer") {
+                Text(
+                    text = "Stillness v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textDim,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 12.dp)
+                )
+            }
         }
     }
 }
@@ -1029,7 +1048,8 @@ private fun AppearanceSettingsCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = tokens.primary,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -1071,7 +1091,7 @@ private fun AppearanceSettingsCard(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    .padding(horizontal = 4.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1079,15 +1099,16 @@ private fun AppearanceSettingsCard(
                                     imageVector = modeIcon,
                                     contentDescription = null,
                                     tint = if (selected) tokens.primary else tokens.textSecondary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = mode.label,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (selected) tokens.primary else tokens.textSecondary,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1153,7 +1174,8 @@ private fun AppearanceSettingsCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (selected) tokens.textPrimary else tokens.textSecondary,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1378,7 +1400,9 @@ private fun ManufacturerSettingsCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.PhoneAndroid,
@@ -1409,6 +1433,8 @@ private fun ManufacturerSettingsCard(
                         text = if (batteryUnrestricted) "UNRESTRICTED" else "OPTIMIZED",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (batteryUnrestricted) tokens.primary else tokens.alert,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -1463,7 +1489,9 @@ private fun ManufacturerSettingsCard(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1489,7 +1517,9 @@ private fun ManufacturerSettingsCard(
                             text = "JobScheduler",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1497,9 +1527,9 @@ private fun ManufacturerSettingsCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = onOpenManufacturerSettings,
@@ -1508,13 +1538,17 @@ private fun ManufacturerSettingsCard(
                         contentColor = tokens.onPrimary
                     ),
                     shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.weight(1f).testTag("settings_open_oem_button")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_open_oem_button")
                 ) {
                     Text(
                         text = brandGuide.actionButtonLabel,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -1523,14 +1557,18 @@ private fun ManufacturerSettingsCard(
                         onClick = onRequestBatteryOptimization,
                         border = BorderStroke(1.dp, tokens.border),
                         shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.testTag("settings_request_battery_button")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_request_battery_button")
                     ) {
                         Text(
-                            text = "Allow Unrestricted",
+                            text = "Allow Unrestricted Battery",
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.primary,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1603,7 +1641,13 @@ private fun ManufacturerSettingsCard(
                     Text(
                         text = testFeedback.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = tokens.primary
+                        color = tokens.primary,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp)
                     )
                 }
             }
@@ -1639,7 +1683,9 @@ private fun StrictBreakProtectionCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Shield,
@@ -1674,6 +1720,8 @@ private fun StrictBreakProtectionCard(
                         text = if (deviceAdminActive) "PROTECTED" else "OFF",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (deviceAdminActive) tokens.primary else tokens.textSecondary,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -1717,7 +1765,7 @@ private fun StrictBreakProtectionCard(
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("deactivate_device_admin_button")
                 ) {
                     Icon(
@@ -1734,7 +1782,10 @@ private fun StrictBreakProtectionCard(
                             "Deactivate Guard via Fingerprint / PIN"
                         },
                         color = if (isOnBreak) tokens.textDim else tokens.textPrimary,
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
             }

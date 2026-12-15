@@ -110,7 +110,7 @@ class ForegroundEventTrackerTest {
     }
 
     @Test
-    fun cancelsPendingPauseWhenUsageStatsVisibilityAdvances() {
+    fun doesNotCancelPendingPauseFromSamePackageUsageStatsUpdate() {
         val tracker = ForegroundEventTracker()
 
         tracker.processEvents(
@@ -120,6 +120,8 @@ class ForegroundEventTrackerTest {
             ),
             nowMillis = 11_000L
         )
+        // Android updates lastTimeUsed/lastTimeVisible when an Activity stops/closes;
+        // fallback must NOT cancel the pause or keep Instagram stuck active.
         tracker.applyRecentStatsFallbackIfNeeded(
             fallbackPackage = "com.instagram.android",
             fallbackLastTimeUsedMillis = 10_800L,
@@ -127,7 +129,48 @@ class ForegroundEventTrackerTest {
             isInitialOrStale = false
         )
         tracker.processEvents(emptySequence(), nowMillis = 16_000L)
+        assertNull(tracker.activePackage)
+    }
+
+    @Test
+    fun clearActiveOnLockPreventsResurrectionAndAllowsUnselectedApps() {
+        val tracker = ForegroundEventTracker()
+
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.RESUMED, 1_000L)
+            ),
+            nowMillis = 5_000L
+        )
         assertEquals("com.instagram.android", tracker.activePackage)
+
+        // Break triggers and kicks user out of Instagram
+        tracker.clearActiveOnLock("com.instagram.android", 5_100L)
+        assertNull(tracker.activePackage)
+
+        // Closing Activity emits PAUSED + UsageStats update at 5_200L -> must NOT resurrect Instagram
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.instagram.android", "MainActivity", EventKind.PAUSED, 5_150L)
+            ),
+            nowMillis = 5_500L
+        )
+        tracker.applyRecentStatsFallbackIfNeeded(
+            fallbackPackage = "com.instagram.android",
+            fallbackLastTimeUsedMillis = 5_200L,
+            nowMillis = 5_500L,
+            isInitialOrStale = true
+        )
+        assertNull(tracker.activePackage)
+
+        // Opening any unselected app (e.g. WhatsApp or GPay) tracks cleanly without reverting
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent("com.whatsapp", "HomeActivity", EventKind.RESUMED, 6_000L)
+            ),
+            nowMillis = 6_200L
+        )
+        assertEquals("com.whatsapp", tracker.activePackage)
     }
 
     @Test
@@ -250,7 +293,9 @@ class ForegroundEventTrackerTest {
         org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.samsung.android.packageinstaller"))
         org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.oplus.appdetail"))
         org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.hihonor.systemmanager"))
+        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.example.otherapp.settings"))
         org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.instagram.android"))
+        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.whatsapp"))
         org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.google.android.apps.nbu.paisa.user"))
         org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.google.android.apps.walletnfcrel"))
     }

@@ -51,7 +51,8 @@ class WebMonitorCoordinator(
     private val settingsRepository: WellnessSettingsRepository,
     private val wellnessRepository: WellnessRepository,
     private val notificationHelper: NotificationHelper,
-    private val overlayController: BreakOverlayController
+    private val overlayController: BreakOverlayController,
+    private val isBrowserForeground: () -> Boolean = { true }
 ) {
     enum class DomainDecision {
         ALLOW,
@@ -270,14 +271,15 @@ class WebMonitorCoordinator(
             return
         }
 
-        // 2. Count active timed website session while screen is interactive
+        // 2. Count active timed website session only while screen is interactive and in a browser
         val domain = activeTimedDomain
         val label = activeTimedLabel
         if (settings.isWebGuardEnabled && domain != null && label != null) {
             val interactive = powerManager?.isInteractive ?: true
-            if (!interactive) {
+            val inBrowser = isBrowserForeground()
+            if (!interactive || !inBrowser) {
                 lastTimedTickElapsedMs = 0L
-                // Reset after screen stays off past grace window
+                // Reset after leaving browser/screen-off past grace window
                 if (lastTimedDnsQueryMillis > 0L && (now - lastTimedDnsQueryMillis) > settings.graceResetSeconds * 1000L) {
                     stopActiveWebSession()
                 }
@@ -325,30 +327,32 @@ class WebMonitorCoordinator(
                     playSound = settings.soundOnBreak,
                     vibrate = settings.vibrateOnBreak
                 )
-                overlayController.showBreakOverlay(
-                    appName = label,
-                    remainingSeconds = breakSec,
-                    totalSeconds = breakSec,
-                    reminderMessage = settings.reminderMessage,
-                    showEyeCareTips = settings.showEyeCareTips,
-                    themeMode = settings.themeMode,
-                    accentPalette = settings.accentPalette,
-                    onOverlayReady = {
-                        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                            addCategory(Intent.CATEGORY_HOME)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (isBrowserForeground()) {
+                    overlayController.showBreakOverlay(
+                        appName = label,
+                        remainingSeconds = breakSec,
+                        totalSeconds = breakSec,
+                        reminderMessage = settings.reminderMessage,
+                        showEyeCareTips = settings.showEyeCareTips,
+                        themeMode = settings.themeMode,
+                        accentPalette = settings.accentPalette,
+                        onOverlayReady = {
+                            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                                addCategory(Intent.CATEGORY_HOME)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { context.startActivity(homeIntent) }
+                            val lockIntent = Intent(context, BreakLockActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                )
+                            }
+                            runCatching { context.startActivity(lockIntent) }
                         }
-                        runCatching { context.startActivity(homeIntent) }
-                        val lockIntent = Intent(context, BreakLockActivity::class.java).apply {
-                            addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            )
-                        }
-                        runCatching { context.startActivity(lockIntent) }
-                    }
-                )
+                    )
+                }
             }
             publishSnapshot()
         } else if (currentQueries != lastPublishedQueryCount) {

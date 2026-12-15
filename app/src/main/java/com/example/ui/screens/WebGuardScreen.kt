@@ -259,6 +259,13 @@ fun WebGuardScreen(
                                     if (added) {
                                         linkInput = ""
                                         inputError = null
+                                        if (!state.isWebGuardEnabled) {
+                                            if (!state.isVpnConsentGranted) {
+                                                onRequestVpnConsent()
+                                            } else {
+                                                onToggleWebGuard(true)
+                                            }
+                                        }
                                     } else {
                                         inputError = "Enter a valid website domain or URL (e.g. reddit.com)"
                                     }
@@ -316,6 +323,13 @@ fun WebGuardScreen(
                                 if (added) {
                                     linkInput = ""
                                     inputError = null
+                                    if (!state.isWebGuardEnabled) {
+                                        if (!state.isVpnConsentGranted) {
+                                            onRequestVpnConsent()
+                                        } else {
+                                            onToggleWebGuard(true)
+                                        }
+                                    }
                                 } else {
                                     inputError = "Enter a valid website domain or URL (e.g. reddit.com)"
                                 }
@@ -350,7 +364,14 @@ fun WebGuardScreen(
                                 FilterChip(
                                     selected = alreadyAdded,
                                     onClick = {
-                                        onAddWebRule(domain, selectedNewMode)
+                                        val added = onAddWebRule(domain, selectedNewMode)
+                                        if (added && !state.isWebGuardEnabled) {
+                                            if (!state.isVpnConsentGranted) {
+                                                onRequestVpnConsent()
+                                            } else {
+                                                onToggleWebGuard(true)
+                                            }
+                                        }
                                     },
                                     label = {
                                         Text(
@@ -494,7 +515,7 @@ fun WebGuardScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Stillness blocks or times websites on-device via a local DNS VPN without Accessibility permissions—keeping Google Pay and banking safe. For best results in Chrome/Android, turn off \"Private DNS\" or \"Use secure DNS\" if blocked sites still load.",
+                            text = "Stillness blocks or times websites on-device via a local DNS VPN without Accessibility permissions—keeping Google Pay and banking safe. If a blocked site still loads in Chrome, open Chrome Settings -> Privacy & security -> Use secure DNS and turn it Off, and set Android Private DNS to Off.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = tokens.textSecondary
                         )
@@ -516,7 +537,8 @@ fun WebGuardScreen(
                                 text = "Open Network & Private DNS Settings",
                                 color = tokens.primary,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

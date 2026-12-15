@@ -162,6 +162,17 @@ class BreakLockActivity : FragmentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            val pm = getSystemService(POWER_SERVICE) as? android.os.PowerManager
+            if (pm?.isInteractive != false) {
+                (application as StillnessApplication).coordinator.clearDailyLimitPresentation()
+                finish()
+            }
+        }
+    }
+
     private fun goHome(app: StillnessApplication) {
         app.coordinator.clearDailyLimitPresentation()
         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -169,7 +180,7 @@ class BreakLockActivity : FragmentActivity() {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         startActivity(homeIntent)
-        finish()
+        finishAndRemoveTask()
     }
 }
 

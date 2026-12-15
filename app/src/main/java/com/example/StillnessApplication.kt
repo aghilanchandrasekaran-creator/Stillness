@@ -51,7 +51,8 @@ class StillnessApplication : Application() {
             settingsRepository = settingsRepository,
             wellnessRepository = wellnessRepository,
             notificationHelper = notificationHelper,
-            overlayController = overlayController
+            overlayController = overlayController,
+            isBrowserForeground = { coordinator.isBrowserInForeground() }
         )
     }
 

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -50,7 +51,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,6 +71,7 @@ import com.example.ui.screens.AppsPickerScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WebGuardScreen
+import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.StillnessThemeTokens
 
 object StillnessRoutes {
@@ -173,6 +178,14 @@ fun StillnessApp(viewModel: WellnessViewModel) {
             .background(tokens.background)
     ) {
         val useNavigationRail = maxWidth >= 600.dp
+        val isNarrowPhone = maxWidth < 380.dp
+        val navLabelStyle = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = PlusJakartaSansFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = if (isNarrowPhone) 10.5.sp else 11.5.sp,
+            lineHeight = 14.sp,
+            letterSpacing = 0.sp
+        )
 
         Scaffold(
             containerColor = tokens.background,
@@ -190,6 +203,7 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { navigateToTab(item.route) },
+                                    alwaysShowLabel = true,
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -199,8 +213,10 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                                     label = {
                                         Text(
                                             text = stringResource(item.labelRes),
+                                            style = navLabelStyle,
                                             maxLines = 1,
-                                            softWrap = false
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
@@ -241,8 +257,10 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                                 label = {
                                     Text(
                                         text = stringResource(item.labelRes),
+                                        style = navLabelStyle,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 colors = NavigationRailItemDefaults.colors(
