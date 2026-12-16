@@ -119,7 +119,6 @@ fun SettingsScreen(
     onToggleVibrateOnBreak: (Boolean) -> Unit,
     onToggleSoundOnBreak: (Boolean) -> Unit,
     onToggleLiveTimerNotification: (Boolean) -> Unit,
-    onToggleLockSettingsDuringBreak: (Boolean) -> Unit,
     onTestBreak: () -> Unit,
     onClearHistory: () -> Unit,
     onOpenManufacturerSettings: () -> Unit = {},
@@ -859,14 +858,6 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         SettingToggleRow(
-                            title = "Lock Settings During Active Break",
-                            subtitle = "Prevents editing limits or unguarding apps mid-break",
-                            checked = settings.lockSettingsDuringBreak,
-                            enabled = !locked,
-                            onCheckedChange = onToggleLockSettingsDuringBreak
-                        )
-                        HorizontalDivider(color = tokens.border, modifier = Modifier.padding(vertical = 10.dp))
-                        SettingToggleRow(
                             title = "Live Session Timer Notification",
                             subtitle = "Show silent countdown while watching selected apps",
                             checked = settings.showLiveTimerNotification,
@@ -917,7 +908,6 @@ fun SettingsScreen(
                     isOnBreak = state.liveState.isOnBreak ||
                         state.liveState.isDailyOpenLimitLocked ||
                         state.isWebBreakActive,
-                    lockSettingsDuringBreak = settings.lockSettingsDuringBreak,
                     onActivateDeviceAdmin = onOpenDeviceAdminActivation,
                     onDeactivateWithAuth = onRemoveDeviceAdminWithAuth
                 )
@@ -1659,7 +1649,6 @@ private fun ManufacturerSettingsCard(
 private fun StrictBreakProtectionCard(
     deviceAdminActive: Boolean,
     isOnBreak: Boolean,
-    lockSettingsDuringBreak: Boolean,
     onActivateDeviceAdmin: () -> Unit,
     onDeactivateWithAuth: () -> Unit
 ) {
@@ -1700,10 +1689,10 @@ private fun StrictBreakProtectionCard(
                             color = tokens.textPrimary
                         )
                         Text(
-                            text = if (lockSettingsDuringBreak) {
-                                "Blocks Settings, force-stop & uninstall during breaks"
+                            text = if (deviceAdminActive) {
+                                "Device Admin protection active against impulsive uninstall"
                             } else {
-                                "Device Admin active — enable Lock Settings above for full guard"
+                                "Optional anti-uninstall protection via Device Admin"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textSecondary

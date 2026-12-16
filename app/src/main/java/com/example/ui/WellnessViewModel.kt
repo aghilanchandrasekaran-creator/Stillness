@@ -67,7 +67,7 @@ data class WellnessUiState(
     val isWebBreakActive: Boolean = false
 ) {
     val isSettingsLocked: Boolean
-        get() = (liveState.isOnBreak || isWebBreakActive) && settings.lockSettingsDuringBreak
+        get() = liveState.isOnBreak || isWebBreakActive
 }
 
 @Immutable
@@ -76,13 +76,12 @@ data class WebUiState(
     val isVpnConsentGranted: Boolean = false,
     val webSessionLimitMinutes: Int = 15,
     val webBreakDurationMinutes: Int = 5,
-    val lockSettingsDuringBreak: Boolean = true,
     val reminderMessage: String = WellnessSettings.DEFAULT_REMINDER_MESSAGE,
     val webLiveState: WebLiveState = WebLiveState(),
     val webRules: List<WebRuleEntity> = emptyList()
 ) {
     val isWebSettingsLocked: Boolean
-        get() = webLiveState.isOnWebBreak && lockSettingsDuringBreak
+        get() = webLiveState.isOnWebBreak
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -226,7 +225,6 @@ class WellnessViewModel(
             isVpnConsentGranted = vpnGranted,
             webSessionLimitMinutes = settings.webSessionLimitMinutes,
             webBreakDurationMinutes = settings.webBreakDurationMinutes,
-            lockSettingsDuringBreak = settings.lockSettingsDuringBreak,
             reminderMessage = settings.reminderMessage,
             webLiveState = live,
             webRules = rules
@@ -572,11 +570,6 @@ class WellnessViewModel(
 
     fun toggleLiveTimerNotification(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setShowLiveTimerNotification(enabled) }
-    }
-
-    fun toggleLockSettingsDuringBreak(enabled: Boolean) {
-        if (uiState.value.isSettingsLocked) return
-        viewModelScope.launch { settingsRepository.setLockSettingsDuringBreak(enabled) }
     }
 
     fun triggerTestBreak() {

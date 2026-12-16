@@ -287,20 +287,6 @@ class ForegroundEventTrackerTest {
     }
 
     @Test
-    fun detectsGuardedSettingsAndOemInstallers() {
-        org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.android.settings"))
-        org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.miui.packageinstaller"))
-        org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.samsung.android.packageinstaller"))
-        org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.oplus.appdetail"))
-        org.junit.Assert.assertTrue(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.hihonor.systemmanager"))
-        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.example.otherapp.settings"))
-        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.instagram.android"))
-        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.whatsapp"))
-        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.google.android.apps.nbu.paisa.user"))
-        org.junit.Assert.assertFalse(com.example.domain.SettingsGuardHelper.isGuardedSettingsPackage("com.google.android.apps.walletnfcrel"))
-    }
-
-    @Test
     fun resumesTrackingInstagramAfterThirtyMinuteIdleGap() {
         val tracker = ForegroundEventTracker()
         val tenMinutesMs = 10 * 60_000L
@@ -432,5 +418,45 @@ class ForegroundEventTrackerTest {
             nowMillis = 36_000L
         )
         assertEquals("com.instagram.android", tracker.activePackage)
+        assertEquals("MainActivity", tracker.activeClass)
+    }
+
+    @Test
+    fun exposesActiveClassThroughHonorAppLockToWhatsAppFlow() {
+        val tracker = ForegroundEventTracker()
+
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent(
+                    "com.hihonor.systemmanager",
+                    "com.hihonor.systemmanager.applock.LockScreenActivity",
+                    EventKind.RESUMED,
+                    1_000L
+                )
+            ),
+            nowMillis = 1_200L
+        )
+        assertEquals("com.hihonor.systemmanager", tracker.activePackage)
+        assertEquals("com.hihonor.systemmanager.applock.LockScreenActivity", tracker.activeClass)
+
+        tracker.processEvents(
+            events = sequenceOf(
+                SampledEvent(
+                    "com.hihonor.systemmanager",
+                    "com.hihonor.systemmanager.applock.LockScreenActivity",
+                    EventKind.PAUSED,
+                    3_000L
+                ),
+                SampledEvent(
+                    "com.whatsapp",
+                    "com.whatsapp.HomeActivity",
+                    EventKind.RESUMED,
+                    3_100L
+                )
+            ),
+            nowMillis = 3_300L
+        )
+        assertEquals("com.whatsapp", tracker.activePackage)
+        assertEquals("com.whatsapp.HomeActivity", tracker.activeClass)
     }
 }

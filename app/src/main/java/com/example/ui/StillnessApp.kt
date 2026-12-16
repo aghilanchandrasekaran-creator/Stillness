@@ -374,7 +374,6 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onToggleVibrateOnBreak = viewModel::toggleVibrateOnBreak,
                             onToggleSoundOnBreak = viewModel::toggleSoundOnBreak,
                             onToggleLiveTimerNotification = viewModel::toggleLiveTimerNotification,
-                            onToggleLockSettingsDuringBreak = viewModel::toggleLockSettingsDuringBreak,
                             onTestBreak = viewModel::triggerTestBreak,
                             onClearHistory = viewModel::clearBreakHistory,
                             onOpenManufacturerSettings = { viewModel.openManufacturerSettings(context) },

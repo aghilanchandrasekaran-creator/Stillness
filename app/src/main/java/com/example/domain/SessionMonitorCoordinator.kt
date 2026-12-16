@@ -187,7 +187,11 @@ class SessionMonitorCoordinator(
             lower.contains("browser")
     }
 
-    fun onForegroundPackageObserved(packageName: String?, recoveredGapSeconds: Int = 0) {
+    fun onForegroundPackageObserved(
+        packageName: String?,
+        recoveredGapSeconds: Int = 0,
+        className: String? = null
+    ) {
         if (packageName == "com.android.systemui") return
 
         lastObservedRawPackage = packageName
@@ -208,11 +212,8 @@ class SessionMonitorCoordinator(
         val now = System.currentTimeMillis()
         val isAppBreakActive = settings.breakEndTimestampMillis > now
         val isWebBreakActive = settings.webBreakEndTimestampMillis > now
-        val isGuardedSettings = (isAppBreakActive || isWebBreakActive) &&
-            settings.lockSettingsDuringBreak &&
-            SettingsGuardHelper.isGuardedSettingsPackage(packageName)
 
-        if (monitored == null && !isGuardedSettings && packageName != context.packageName) {
+        if (monitored == null && packageName != context.packageName) {
             val elapsedSinceLock = SystemClock.elapsedRealtime() - lastLockEnforcedElapsedMs
             if (packageName != null || lastLockEnforcedElapsedMs == 0L || elapsedSinceLock >= 1_500L) {
                 overlayController.dismissOverlay()
@@ -226,15 +227,6 @@ class SessionMonitorCoordinator(
                     (nowElapsed - lastLockEnforcedElapsedMs) >= 1_800L
                 ) {
                     enforceStrictBreakLock(monitored.appName, monitored.packageName)
-                }
-                return
-            }
-            if (isGuardedSettings) {
-                val nowElapsed = SystemClock.elapsedRealtime()
-                if (lastLockEnforcedPackage != packageName ||
-                    (nowElapsed - lastLockEnforcedElapsedMs) >= 1_800L
-                ) {
-                    enforceStrictBreakLock("Device Settings & App Protection", packageName)
                 }
                 return
             }
@@ -442,20 +434,15 @@ class SessionMonitorCoordinator(
         }
     }
 
-    fun shouldTriggerBackgroundOverlayLock(foregroundPackage: String?): Boolean {
+    fun shouldTriggerBackgroundOverlayLock(
+        foregroundPackage: String?,
+        foregroundClass: String? = null
+    ): Boolean {
         if (foregroundPackage == null) return false
         val settings = currentSettings
         val now = System.currentTimeMillis()
-        val monitored = monitoredAppsMap[foregroundPackage]
+        val monitored = monitoredAppsMap[foregroundPackage] ?: return false
         val isAppBreakActive = settings.breakEndTimestampMillis > now
-        val isWebBreakActive = settings.webBreakEndTimestampMillis > now
-        if ((isAppBreakActive || isWebBreakActive) &&
-            settings.lockSettingsDuringBreak &&
-            SettingsGuardHelper.isGuardedSettingsPackage(foregroundPackage)
-        ) {
-            return true
-        }
-        if (monitored == null) return false
         if (isAppBreakActive) return true
         val usedOpens = wellnessRepository.effectiveDailyOpenCount(monitored)
         return settings.maxDailyOpens > 0 && usedOpens >= settings.maxDailyOpens
@@ -759,14 +746,6 @@ class SessionMonitorCoordinator(
         val currentPkg = lastObservedRawPackage ?: return false
         if (currentPkg == targetLockedPackage || currentPkg == context.packageName) return false
         if (monitoredAppsMap.containsKey(currentPkg)) return false
-        val settings = currentSettings
-        val breakActive = settings.breakEndTimestampMillis > System.currentTimeMillis() ||
-            settings.webBreakEndTimestampMillis > System.currentTimeMillis()
-        if (breakActive && settings.lockSettingsDuringBreak &&
-            SettingsGuardHelper.isGuardedSettingsPackage(currentPkg)
-        ) {
-            return false
-        }
         return true
     }
 

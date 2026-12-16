@@ -37,7 +37,6 @@ data class WellnessSettings(
     val vibrateOnBreak: Boolean = true,
     val soundOnBreak: Boolean = true,
     val showLiveTimerNotification: Boolean = true,
-    val lockSettingsDuringBreak: Boolean = true,
     val isMonitoringEnabled: Boolean = true,
     val breakEndTimestampMillis: Long = 0L,
     val breakDurationSnapshotSeconds: Int = 300,

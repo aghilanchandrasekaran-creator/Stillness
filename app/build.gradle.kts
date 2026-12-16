@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.stillness.qrzwkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.3.3"
+    versionCode = 9
+    versionName = "1.3.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

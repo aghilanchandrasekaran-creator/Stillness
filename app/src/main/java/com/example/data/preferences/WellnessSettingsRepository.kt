@@ -31,7 +31,6 @@ class WellnessSettingsRepository(private val context: Context) {
         val VIBRATE_ON_BREAK = booleanPreferencesKey("vibrate_on_break")
         val SOUND_ON_BREAK = booleanPreferencesKey("sound_on_break")
         val SHOW_LIVE_TIMER_NOTIFICATION = booleanPreferencesKey("show_live_timer_notification")
-        val LOCK_SETTINGS_DURING_BREAK = booleanPreferencesKey("lock_settings_during_break")
         val IS_MONITORING_ENABLED = booleanPreferencesKey("is_monitoring_enabled")
         val BREAK_END_TIMESTAMP = longPreferencesKey("break_end_timestamp")
         val BREAK_DURATION_SNAPSHOT_SECONDS = intPreferencesKey("break_duration_snapshot_seconds")
@@ -72,7 +71,6 @@ class WellnessSettingsRepository(private val context: Context) {
                 vibrateOnBreak = prefs[Keys.VIBRATE_ON_BREAK] ?: true,
                 soundOnBreak = prefs[Keys.SOUND_ON_BREAK] ?: true,
                 showLiveTimerNotification = prefs[Keys.SHOW_LIVE_TIMER_NOTIFICATION] ?: true,
-                lockSettingsDuringBreak = prefs[Keys.LOCK_SETTINGS_DURING_BREAK] ?: true,
                 isMonitoringEnabled = prefs[Keys.IS_MONITORING_ENABLED] ?: true,
                 breakEndTimestampMillis = prefs[Keys.BREAK_END_TIMESTAMP] ?: 0L,
                 breakDurationSnapshotSeconds = prefs[Keys.BREAK_DURATION_SNAPSHOT_SECONDS] ?: 300,
@@ -137,10 +135,6 @@ class WellnessSettingsRepository(private val context: Context) {
 
     suspend fun setShowLiveTimerNotification(enabled: Boolean) {
         context.wellnessDataStore.edit { it[Keys.SHOW_LIVE_TIMER_NOTIFICATION] = enabled }
-    }
-
-    suspend fun setLockSettingsDuringBreak(enabled: Boolean) {
-        context.wellnessDataStore.edit { it[Keys.LOCK_SETTINGS_DURING_BREAK] = enabled }
     }
 
     suspend fun setMonitoringEnabled(enabled: Boolean) {

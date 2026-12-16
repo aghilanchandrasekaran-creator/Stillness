@@ -125,7 +125,8 @@ class ForegroundEventTracker {
 
     var activePackage: String? = null
         private set
-    private var activeClass: String? = null
+    var activeClass: String? = null
+        private set
     var lastTransitionTimestampMillis: Long = 0L
         private set
     private var lastResumeTimestampMillis: Long = 0L

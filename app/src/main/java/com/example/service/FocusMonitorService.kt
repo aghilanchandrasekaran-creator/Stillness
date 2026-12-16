@@ -129,12 +129,14 @@ class FocusMonitorService : Service(), FocusServiceBridge {
                     }.isSuccess
                     if (!started) {
                         val app = context.applicationContext as? StillnessApplication
-                        val fgPkg = queryForegroundPackageSnapshot(context)
+                        val fgSnapshot = queryForegroundPackageSnapshot(context)
+                        val fgPkg = fgSnapshot?.first
+                        val fgClass = fgSnapshot?.second
                         val coordinator = app?.coordinator
                         if (coordinator != null && fgPkg != null && Settings.canDrawOverlays(context) &&
-                            coordinator.shouldTriggerBackgroundOverlayLock(fgPkg)
+                            coordinator.shouldTriggerBackgroundOverlayLock(fgPkg, fgClass)
                         ) {
-                            coordinator.onForegroundPackageObserved(fgPkg)
+                            coordinator.onForegroundPackageObserved(fgPkg, className = fgClass)
                             // Android 15+ allows FGS start once an overlay window is visible; retry shortly
                             runCatching {
                                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -151,7 +153,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             }
         }
 
-        private fun queryForegroundPackageSnapshot(context: Context): String? {
+        private fun queryForegroundPackageSnapshot(context: Context): Pair<String, String?>? {
             if (!PermissionChecker.isUsageStatsGranted(context)) return null
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
             val now = System.currentTimeMillis()
@@ -170,7 +172,8 @@ class FocusMonitorService : Service(), FocusServiceBridge {
                     )
                 }
             }
-            return tracker.activePackage
+            val pkg = tracker.activePackage ?: return null
+            return pkg to tracker.activeClass
         }
 
         private fun watchdogPendingIntent(context: Context): PendingIntent {
@@ -454,6 +457,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
     private fun pollForegroundPackage() {
         val app = application as StillnessApplication
         var recoveredGapSeconds = 0
+        var observedClass: String? = null
         val observedPackage: String? = synchronized(pollLock) {
             if (!PermissionChecker.isUsageStatsGranted(this)) return
             val usm = usageStatsManager ?: return
@@ -496,6 +500,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
             }
 
             val activePkg = foregroundTracker.activePackage
+            observedClass = foregroundTracker.activeClass
             if (isInitialOrStale && activePkg != null && sampledEvents != null) {
                 val sinceTs = maxOf(app.coordinator.lastPersistedSessionAtMillis, previousQueryTs)
                 recoveredGapSeconds = ForegroundEventTracker.estimateCurrentStintSeconds(
@@ -513,7 +518,8 @@ class FocusMonitorService : Service(), FocusServiceBridge {
 
         app.coordinator.onForegroundPackageObserved(
             packageName = observedPackage,
-            recoveredGapSeconds = recoveredGapSeconds
+            recoveredGapSeconds = recoveredGapSeconds,
+            className = observedClass
         )
     }
 }
