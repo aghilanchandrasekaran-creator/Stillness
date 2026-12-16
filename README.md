@@ -1,64 +1,93 @@
 # Stillness
 
-Stillness is a local-only Android digital-wellness app that helps you step away from distracting apps, rest your eyes, and use your screen time more intentionally.
+Stillness is an Android digital-wellness app for reducing unplanned screen time. It monitors the apps you choose, tracks continuous use, returns you to the Home screen when a limit is reached, and guides you through an eye-rest break.
 
-It monitors selected apps, enforces continuous-use limits, and shows a break screen when a limit is reached.
+Stillness is designed as a personal self-management aid. It is not tamper-proof parental control, enterprise device management, or a security boundary.
 
-> Stillness is an early-stage project and is not a tamper-proof parental-control or device-management solution.
+## What it does
 
-## Features
-
-- Monitor only the apps you choose.
-- Set a continuous-use session limit.
-- Enforce an eye-rest break after a session ends.
+- Monitor only the apps you select.
+- Enforce a continuous-use session limit.
+- Start a timed eye-rest break when a session ends.
 - Set a daily open limit for selected apps.
-- Show a live timer notification while a monitored app is open.
-- Customize the reminder message, sound, vibration, theme, and accent color.
+- Show an optional live timer notification.
+- Customize the break message, sound, vibration, eye-care tips, theme, and accent color.
 - View local usage and break analytics.
-- Store settings and usage history locally on the device.
-- Return to the Home screen when a limit is reached.
+- Persist settings and usage history locally on the device.
+- Optionally filter configured website domains with Web Shield.
+
+## Web Shield
+
+Web Shield is an optional, on-device DNS filtering feature. It uses Android's `VpnService` to inspect DNS queries and can:
+
+- Always block configured domains.
+- Allow a configured domain for a timed session, followed by a break.
+- Block several common encrypted-DNS discovery and bootstrap domains.
+
+Web Shield is domain-based, not a full content filter. DNS cannot reliably distinguish URL paths such as `/shorts`, `/reels`, or individual pages. A domain rule may therefore affect the whole domain.
+
+Web Shield forwards DNS queries to the device's available DNS servers and public fallback resolvers when necessary. It does not provide an account, cloud storage, cloud analytics, or a remote backend. Android allows only one active VPN connection at a time, so Web Shield may conflict with another VPN application.
+
+## Privacy model
+
+Stillness is local-first:
+
+- Settings are stored with Android DataStore.
+- Usage sessions, break history, and website rules are stored with Room.
+- There is no account or cloud synchronization.
+- There is no visible advertising or analytics service.
+- Break screens use secure-window flags to discourage screenshots.
+
+The core app does not need network access to monitor selected apps. Web Shield is different: it requires network access so it can forward DNS queries while its local VPN filter is active. Review the source and install only builds from sources you trust.
+
+## Permissions and special access
+
+Stillness may request the following access:
+
+| Access | Why it is needed |
+| --- | --- |
+| Usage Access | Detect the foreground app and calculate monitored sessions |
+| Display over other apps | Display a break overlay when a limit is reached |
+| Notifications | Show the live timer and break reminders on Android 13+ |
+| Vibration | Provide optional break feedback |
+| Internet and network state | Forward DNS queries when Web Shield is enabled |
+| VPN consent | Establish the local Web Shield VPN |
+| Battery optimization exemption | Improve monitoring reliability on some devices |
+| Exact alarms | Support watchdog recovery where Android allows it |
+| Optional Device Administrator | Add user-visible friction against impulsive removal |
+
+Stillness does not request Accessibility Service permission and does not read screen contents.
+
+Device Administrator is only a best-effort deterrent. A user can still disable permissions, force-stop, uninstall, or otherwise bypass the app. Stillness should not be used where tamper resistance is required.
+
+## First-time setup
+
+1. Install and open Stillness.
+2. Grant Usage Access.
+3. Allow display over other apps.
+4. Allow notifications if you want timer and break reminders.
+5. Open Apps and select the apps to monitor.
+6. Choose a continuous-use limit and break duration.
+7. Enable monitoring.
+8. If monitoring stops on your device, follow the manufacturer-specific battery guidance shown in the app.
+
+Web Shield is optional. To use it, open Web Shield, add one or more domain rules, grant VPN consent, and enable the shield.
+
+Aggressive background-management settings vary between manufacturers. Test the app on the devices and Android versions you intend to use.
 
 ## Platform support
 
-- Android only
-- Minimum Android version: Android 7.0 (API 24)
+- Android only.
+- Minimum Android version: Android 7.0, API 24.
 - No iOS version is currently available.
 
-## How it works
-
-Stillness uses Android's `UsageStatsManager` to detect which application is currently in the foreground. It checks the selected apps approximately once per second while the screen is active.
-
-When a limit is reached, Stillness:
-
-1. Stops counting the active session.
-2. Returns the user to the Home screen.
-3. Shows a timed break screen or daily-limit screen.
-4. Sends a notification when notifications are enabled.
-
-The break can be dismissed by returning to the Home screen, but the selected app remains subject to the active cooldown while monitoring is running.
-
-## Required permissions
-
-Stillness asks for the following Android permissions:
-
-| Permission | Why it is needed |
-| --- | --- |
-| Usage Access | Detect foreground apps and calculate usage sessions |
-| Display over other apps | Show the break screen above another application |
-| Notifications | Show the monitoring timer and break reminders on Android 13+ |
-| Vibration | Provide optional vibration reminders |
-
-Stillness does **not** request Accessibility Service permission and does **not** request Internet permission.
-
-## Installation from source
+## Build from source
 
 ### Requirements
 
-- Android Studio with Android SDK 36 installed
-- JDK compatible with the Gradle/Android Gradle Plugin versions in the project
-- An Android device or emulator running API 24 or newer
-
-### Build
+- Android Studio with an Android SDK 36 installation.
+- A JDK compatible with the Android Gradle Plugin and Kotlin versions declared in `gradle/libs.versions.toml`.
+- An Android device or emulator running API 24 or newer.
 
 Clone the repository and open it in Android Studio:
 
@@ -67,74 +96,76 @@ git clone https://github.com/aghilanchandrasekaran-creator/Stillness.git
 cd Stillness
 ```
 
-You can then build and run the `app` configuration from Android Studio.
-
-From a Unix-like shell, a debug APK can also be built with:
+From a Unix-like shell, build a debug APK with:
 
 ```bash
 ./gradlew assembleDebug
 ```
 
-The generated APK is placed under:
+The debug APK is generated at:
 
 ```text
-app/build/outputs/apk/debug/
+app/build/outputs/apk/debug/app-debug.apk
 ```
 
-A release build requires your own signing keystore. Never commit keystores, passwords, or signing keys to the repository.
+Run the unit tests with:
 
-## First-time setup
+```bash
+./gradlew test
+```
 
-After installing Stillness:
+Run Android lint with:
 
-1. Open Stillness.
-2. Grant Usage Access when prompted.
-3. Allow Stillness to display over other apps.
-4. Allow notifications if you want timer and break reminders.
-5. Open the Apps screen and select the apps you want to monitor.
-6. Configure the session limit and break duration.
-7. Enable monitoring.
+```bash
+./gradlew lintDebug
+```
 
-Some Android manufacturers use aggressive battery management. If monitoring stops unexpectedly, allow Stillness to run in the background and exclude it from battery optimization where your device provides that option.
+A release build requires your own signing keystore. Do not commit keystores, passwords, or signing keys.
 
-## Privacy
+## Architecture
 
-Stillness is designed to keep its data on the device.
+Stillness is a native Kotlin Android application using:
 
-- Settings are stored locally using Android DataStore.
-- Usage sessions and break history are stored locally using Room.
-- The app has no account or cloud-sync feature.
-- The app does not include a visible analytics or advertising service.
-- The break screen uses Android secure-window flags to discourage screenshots.
+- Jetpack Compose and Material 3 for the interface.
+- `UsageStatsManager` for foreground-app detection.
+- Foreground services for continuous monitoring and Web Shield.
+- Room for usage, break, monitored-app, and website-rule data.
+- DataStore for settings and active-session recovery.
+- `VpnService` for DNS-only Web Shield filtering.
+- Coroutines and StateFlow for background work and UI state.
 
-Usage Access and overlay permissions are sensitive Android permissions. Only install builds from sources you trust, and review the source code before distributing modified builds.
+The repository includes unit tests for foreground-event tracking, DNS packet handling, Web Shield rule parsing, and manufacturer-specific guidance.
 
-## Limitations
+## Known limitations
 
 Stillness currently does not:
 
+- Guarantee identical behavior on every Android manufacturer.
+- Prevent force-stop, uninstall, permission revocation, or all other bypasses.
+- Provide a parent-controlled PIN or managed-device enforcement.
+- Provide reliable URL-path, page-content, or in-app-content filtering.
+- Guarantee that all encrypted-DNS or hard-coded-IP bypasses are blocked.
+- Support multiple simultaneous VPN applications.
+- Provide cloud sync, an account system, or multi-device synchronization.
 - Provide an iOS version.
-- Provide cloud sync or multi-device synchronization.
-- Prevent a user from uninstalling the app, force-stopping it, or revoking its permissions.
-- Provide a parent-controlled PIN, device-owner mode, or guaranteed tamper resistance.
-- Guarantee identical background-service behavior on every Android manufacturer.
 
-For these reasons, Stillness should be treated as a self-management aid rather than a security boundary.
-
-## Project status
-
-Stillness is actively evolving but remains an early-stage project. Test it on the Android versions and devices you intend to support before relying on it for important routines.
-
-Bug reports, reproducible examples, and improvement suggestions are welcome through GitHub Issues.
+Use the app as a personal focus aid, not as a security or safety control.
 
 ## Contributing
 
-Before opening a pull request:
+Bug reports and improvement suggestions are welcome through GitHub Issues. Please include:
 
-1. Explain the problem and the proposed change.
-2. Test the change on a physical Android device when it affects Usage Access, overlays, notifications, or background services.
-3. Avoid committing secrets, keystores, generated build files, or personal device data.
+1. Device manufacturer and model.
+2. Android version.
+3. Whether Usage Access, overlay, notifications, battery exemption, and VPN consent were enabled.
+4. Reproduction steps and relevant logs or screenshots.
+
+Changes involving Usage Access, overlays, VPN behavior, notifications, or background services should be tested on a physical Android device.
+
+Before opening a pull request, avoid committing secrets, signing material, generated build output, or personal device data.
 
 ## License
 
 No open-source license has been specified yet. Until a `LICENSE` file is added, reuse and redistribution rights are not clearly granted.
+
+
