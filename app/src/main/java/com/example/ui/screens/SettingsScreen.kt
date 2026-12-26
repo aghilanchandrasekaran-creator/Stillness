@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -93,6 +93,7 @@ import com.example.BuildConfig
 import com.example.data.preferences.AppAccentPalette
 import com.example.data.preferences.AppThemeMode
 import com.example.ui.WellnessUiState
+import com.example.ui.components.SettingsStyleCollapsingScaffold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StillnessThemeTokens
 import com.example.ui.theme.accentPreviewSwatch
@@ -100,6 +101,7 @@ import kotlin.math.roundToInt
 
 private val SESSION_LIMIT_PRESETS = listOf(5, 10, 15, 20, 30, 45, 60)
 private val BREAK_DURATION_PRESETS = listOf(1, 3, 5, 10, 15)
+private val GRACE_RESET_PRESETS = listOf(0, 900, 1800, 3600)
 private val DAILY_OPEN_PRESETS = listOf(1, 2, 3, 5, 8, 10)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -119,6 +121,9 @@ fun SettingsScreen(
     onToggleVibrateOnBreak: (Boolean) -> Unit,
     onToggleSoundOnBreak: (Boolean) -> Unit,
     onToggleLiveTimerNotification: (Boolean) -> Unit,
+    onToggleGrayscaleSelectedApps: (Boolean) -> Unit = {},
+    onOpenDeveloperSettings: () -> Unit = {},
+    onRefreshGrayscalePermission: () -> Unit = {},
     onTestBreak: () -> Unit,
     onClearHistory: () -> Unit,
     onOpenManufacturerSettings: () -> Unit = {},
@@ -148,8 +153,8 @@ fun SettingsScreen(
             containerColor = tokens.surfaceElevated,
             titleContentColor = tokens.textPrimary,
             textContentColor = tokens.textSecondary,
-            title = { Text("Clear Break History?") },
-            text = { Text("This deletes your local eye-rest break logs from this device.") },
+            title = { Text("Clear All Usage & Break History?") },
+            text = { Text("This deletes all local usage sessions and eye-rest break logs from this device.") },
             confirmButton = {
                 TextButton(onClick = {
                     onClearHistory()
@@ -173,37 +178,39 @@ fun SettingsScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         val horizontalInset = if (maxWidth < 380.dp) 16.dp else 20.dp
-        LazyColumn(
-            modifier = Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = horizontalInset, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item(key = "settings_header") {
-                Column {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = tokens.textPrimary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Personalize your calm theme, session limits, break cooldowns, and reminder text.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textSecondary
+        val listState = rememberLazyListState()
+
+        SettingsStyleCollapsingScaffold(
+            title = "Settings",
+            subtitle = "Personalize your calm theme, session limits, break cooldowns, and reminder text.",
+            listState = listState,
+            horizontalPadding = horizontalInset,
+            verticalSpacing = 16.dp,
+            bottomPadding = 24.dp,
+            compactTrailing = {
+                if (locked) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = "Strict guard active",
+                        tint = tokens.alert,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-            }
-
-            if (locked) {
-                item(key = "settings_locked_banner") {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = tokens.alertContainer,
-                        border = BorderStroke(1.dp, tokens.alert.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+            },
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
+        ) {
+                if (locked) {
+                    item(key = "settings_locked_banner", contentType = "alert_banner") {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = tokens.alertContainer,
+                            border = BorderStroke(1.dp, tokens.alert.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem()
+                        ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -360,6 +367,19 @@ fun SettingsScreen(
                 }
             }
 
+            // 1b. Grayscale Mode for Selected Apps
+            item(key = "settings_grayscale_mode") {
+                GrayscaleModeCard(
+                    grayscaleEnabled = settings.grayscaleSelectedAppsEnabled,
+                    writeSecureSettingsGranted = state.permissionStatus.writeSecureSettingsGranted,
+                    sessionLimitMinutes = settings.sessionLimitMinutes,
+                    isLocked = locked,
+                    onToggleGrayscale = onToggleGrayscaleSelectedApps,
+                    onOpenDeveloperSettings = onOpenDeveloperSettings,
+                    onRefreshPermission = onRefreshGrayscalePermission
+                )
+            }
+
             // 2. Break Cooldown Duration
             item(key = "settings_break_duration") {
                 var isDraggingBreak by remember { mutableStateOf(false) }
@@ -491,7 +511,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Cumulative Session Retention",
+                                text = "Grace Period Reset",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = tokens.textPrimary,
                                 modifier = Modifier
@@ -503,8 +523,13 @@ fun SettingsScreen(
                                 color = tokens.primaryContainer,
                                 border = BorderStroke(1.dp, tokens.border)
                             ) {
+                                val graceLabel = when {
+                                    settings.graceResetSeconds <= 0 -> "Never (Paused)"
+                                    settings.graceResetSeconds % 60 == 0 -> "${settings.graceResetSeconds / 60}m"
+                                    else -> "${settings.graceResetSeconds}s"
+                                }
                                 Text(
-                                    text = "After Full Break",
+                                    text = graceLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = tokens.primary,
                                     maxLines = 1,
@@ -515,10 +540,34 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Closing, switching apps, or turning off your screen pauses the timer and saves your cumulative minutes. Progress resets only after a full break cooldown completes.",
+                            text = if (settings.graceResetSeconds <= 0) {
+                                "Leaving a guarded app or locking your screen pauses the timer right where you left off. It only resets after your break finishes."
+                            } else {
+                                "Stepping away longer than this resets your current session progress. Choose Never to prevent skipping breaks."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = tokens.textSecondary
                         )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GRACE_RESET_PRESETS.forEach { preset ->
+                                val chipLabel = when {
+                                    preset <= 0 -> "Never"
+                                    preset % 60 == 0 -> "${preset / 60}m"
+                                    else -> "${preset}s"
+                                }
+                                PresetChip(
+                                    label = chipLabel,
+                                    selected = settings.graceResetSeconds == preset,
+                                    enabled = !locked,
+                                    onClick = { onUpdateGraceReset(preset) },
+                                    testTag = "grace_preset_$preset"
+                                )
+                            }
+                        }
                         if (hasSavedSession) {
                             Spacer(modifier = Modifier.height(12.dp))
                             val savedMins = elapsedSeconds / 60
@@ -760,10 +809,21 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
                             value = draftReminder,
-                            onValueChange = { draftReminder = it },
+                            onValueChange = { incoming ->
+                                draftReminder = incoming.take(com.example.data.preferences.WellnessSettings.MAX_REMINDER_MESSAGE_LENGTH)
+                            },
                             enabled = !locked,
                             minLines = 2,
                             maxLines = 4,
+                            supportingText = {
+                                Text(
+                                    text = "${draftReminder.length}/${com.example.data.preferences.WellnessSettings.MAX_REMINDER_MESSAGE_LENGTH}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textDim,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("reminder_message_input"),
@@ -952,20 +1012,22 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = { showClearDialog = true },
-                            enabled = state.recentBreaks.isNotEmpty(),
+                            enabled = true,
                             border = BorderStroke(1.dp, tokens.border),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("clear_all_history_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
                                 contentDescription = null,
-                                tint = if (state.recentBreaks.isNotEmpty()) tokens.error else tokens.textDim,
+                                tint = tokens.error,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.size(8.dp))
                             Text(
-                                text = "Clear Local Break History",
-                                color = if (state.recentBreaks.isNotEmpty()) tokens.error else tokens.textDim
+                                text = "Clear All Usage & Break History",
+                                color = tokens.error
                             )
                         }
                     }
@@ -1684,15 +1746,15 @@ private fun StrictBreakProtectionCard(
                     )
                     Column {
                         Text(
-                            text = "Strict Anti-Uninstall Guard",
+                            text = "Optional Device Admin Confirmation",
                             style = MaterialTheme.typography.titleMedium,
                             color = tokens.textPrimary
                         )
                         Text(
                             text = if (deviceAdminActive) {
-                                "Device Admin protection active against impulsive uninstall"
+                                "Adds a confirmation prompt before deactivation in Settings"
                             } else {
-                                "Optional anti-uninstall protection via Device Admin"
+                                "Adds an extra confirmation step before deactivation"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textSecondary
@@ -1706,7 +1768,7 @@ private fun StrictBreakProtectionCard(
                     border = BorderStroke(1.dp, tokens.border)
                 ) {
                     Text(
-                        text = if (deviceAdminActive) "PROTECTED" else "OFF",
+                        text = if (deviceAdminActive) "ACTIVE" else "OFF",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (deviceAdminActive) tokens.primary else tokens.textSecondary,
                         maxLines = 1,
@@ -1718,7 +1780,7 @@ private fun StrictBreakProtectionCard(
 
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Prevents impulsive uninstalling, force-stopping, or revoking permissions during an active break. Breaks cannot be skipped early once started.",
+                text = "Stillness Device Admin only adds a confirmation step before deactivation. It can be deactivated at any time in Android Settings and cannot prevent force-stop or uninstall.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = tokens.textSecondary
             )
@@ -1744,7 +1806,7 @@ private fun StrictBreakProtectionCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Enable Anti-Uninstall Guard", style = MaterialTheme.typography.labelLarge)
+                    Text("Enable Device Admin Prompt", style = MaterialTheme.typography.labelLarge)
                 }
             } else {
                 OutlinedButton(
@@ -1766,9 +1828,9 @@ private fun StrictBreakProtectionCard(
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
                         text = if (isOnBreak) {
-                            "Guard Locked During Active Break"
+                            "Disabled Here During Active Break"
                         } else {
-                            "Deactivate Guard via Fingerprint / PIN"
+                            "Deactivate via Fingerprint / PIN"
                         },
                         color = if (isOnBreak) tokens.textDim else tokens.textPrimary,
                         style = MaterialTheme.typography.labelLarge,

@@ -52,7 +52,8 @@ class WebMonitorCoordinator(
     private val wellnessRepository: WellnessRepository,
     private val notificationHelper: NotificationHelper,
     private val overlayController: BreakOverlayController,
-    private val isBrowserForeground: () -> Boolean = { true }
+    private val isBrowserForeground: () -> Boolean = { true },
+    private val isExcludedSurfaceForeground: () -> Boolean = { false }
 ) {
     enum class DomainDecision {
         ALLOW,
@@ -75,20 +76,10 @@ class WebMonitorCoordinator(
     @Volatile
     private var isVpnActive: Boolean = false
 
-    @Volatile
-    private var activeTimedDomain: String? = null
-
-    @Volatile
-    private var activeTimedLabel: String? = null
-
-    @Volatile
-    private var timedElapsedSeconds: Int = 0
+    private val sessionTracker = WebTimedSessionTracker()
 
     @Volatile
     private var lastTimedTickElapsedMs: Long = 0L
-
-    @Volatile
-    private var lastTimedDnsQueryMillis: Long = 0L
 
     @Volatile
     private var lastBlockedDomain: String? = null
@@ -163,30 +154,24 @@ class WebMonitorCoordinator(
     fun startManualWebSession(rule: WebRuleEntity) {
         val now = System.currentTimeMillis()
         val settings = currentSettings
+        if (!settings.isWebGuardEnabled) return
+        if (!rule.isEnabled || rule.modeEnum != WebBlockMode.TIMED_ACCESS) return
         if (settings.webBreakEndTimestampMillis > now) return
         onTimedDomainAccessed(rule, now)
     }
 
-    fun stopActiveWebSession() {
-        activeTimedDomain = null
-        activeTimedLabel = null
-        timedElapsedSeconds = 0
+    internal fun stopActiveWebSession() {
+        sessionTracker.clearAll()
         lastTimedTickElapsedMs = 0L
-        lastTimedDnsQueryMillis = 0L
         publishSnapshot()
     }
 
     private fun onTimedDomainAccessed(rule: WebRuleEntity, nowMillis: Long) {
-        lastTimedDnsQueryMillis = nowMillis
-        if (activeTimedDomain != rule.domain) {
-            activeTimedDomain = rule.domain
-            activeTimedLabel = rule.label
-            timedElapsedSeconds = 0
-            lastTimedTickElapsedMs = SystemClock.elapsedRealtime()
-            publishSnapshot()
-        } else if (lastTimedTickElapsedMs == 0L) {
+        sessionTracker.onDomainAccessed(rule.domain, rule.label, nowMillis)
+        if (lastTimedTickElapsedMs == 0L) {
             lastTimedTickElapsedMs = SystemClock.elapsedRealtime()
         }
+        publishSnapshot()
     }
 
     private fun recordBlockedAttemptThrottled(rule: WebRuleEntity, nowMillis: Long) {
@@ -218,11 +203,11 @@ class WebMonitorCoordinator(
             }.collect { (settings, rules) ->
                 currentSettings = settings
                 enabledRules = rules
-                val currentTimed = activeTimedDomain
-                if (currentTimed != null && rules.none { it.domain == currentTimed && it.modeEnum == WebBlockMode.TIMED_ACCESS }) {
-                    activeTimedDomain = null
-                    activeTimedLabel = null
-                    timedElapsedSeconds = 0
+                val timedDomains = rules
+                    .filter { it.modeEnum == WebBlockMode.TIMED_ACCESS }
+                    .mapTo(mutableSetOf()) { it.domain }
+                sessionTracker.pruneToEnabledTimedDomains(timedDomains)
+                if (sessionTracker.snapshot().first == null) {
                     lastTimedTickElapsedMs = 0L
                 }
                 publishSnapshot()
@@ -271,23 +256,19 @@ class WebMonitorCoordinator(
             return
         }
 
-        // 2. Count active timed website session only while screen is interactive and in a browser
-        val domain = activeTimedDomain
-        val label = activeTimedLabel
-        if (settings.isWebGuardEnabled && domain != null && label != null) {
+        // 2. Count active timed website session using strict surface/grace rules
+        val (domain, _, _) = sessionTracker.snapshot()
+        if (settings.isWebGuardEnabled && domain != null) {
             val interactive = powerManager?.isInteractive ?: true
             val inBrowser = isBrowserForeground()
-            if (!interactive || !inBrowser) {
-                lastTimedTickElapsedMs = 0L
-                // Reset after leaving browser/screen-off past grace window
-                if (lastTimedDnsQueryMillis > 0L && (now - lastTimedDnsQueryMillis) > settings.graceResetSeconds * 1000L) {
-                    stopActiveWebSession()
-                }
-                return
-            }
+            val excludedSurface = isExcludedSurfaceForeground()
 
             val nowElapsed = SystemClock.elapsedRealtime()
-            val step = if (lastTimedTickElapsedMs <= 0L) {
+            val canAdvanceClock = interactive && !excludedSurface
+            val step = if (!canAdvanceClock) {
+                lastTimedTickElapsedMs = 0L
+                0
+            } else if (lastTimedTickElapsedMs <= 0L) {
                 lastTimedTickElapsedMs = nowElapsed
                 1
             } else {
@@ -300,28 +281,32 @@ class WebMonitorCoordinator(
                     s
                 }
             }
-            if (step <= 0) return
 
-            timedElapsedSeconds += step
-            val limitSeconds = settings.webSessionLimitMinutes * 60
-            if (timedElapsedSeconds >= limitSeconds) {
+            val result = sessionTracker.advanceTick(
+                stepSeconds = step,
+                nowMillis = now,
+                limitSeconds = settings.webSessionLimitMinutes * 60,
+                graceResetSeconds = settings.graceResetSeconds,
+                isScreenInteractive = interactive,
+                isBrowserForeground = inBrowser,
+                isExcludedSurfaceForeground = excludedSurface
+            )
+
+            val triggeredDomain = result.triggeredDomain
+            val triggeredLabel = result.triggeredLabel
+            if (triggeredDomain != null && triggeredLabel != null) {
                 val breakSec = settings.webBreakDurationMinutes * 60
                 val endMillis = now + breakSec * 1000L
-
-                activeTimedDomain = null
-                activeTimedLabel = null
-                timedElapsedSeconds = 0
                 lastTimedTickElapsedMs = 0L
-                lastTimedDnsQueryMillis = 0L
 
-                wellnessRepository.incrementWebAttempt(domain)
+                wellnessRepository.incrementWebAttempt(triggeredDomain)
                 settingsRepository.startWebBreakCooldown(
                     endTimestampMillis = endMillis,
                     durationSeconds = breakSec,
-                    label = label
+                    label = triggeredLabel
                 )
                 notificationHelper.sendBreakReminderNotification(
-                    appName = label,
+                    appName = triggeredLabel,
                     reminderMessage = settings.reminderMessage,
                     breakMinutes = settings.webBreakDurationMinutes,
                     playSound = settings.soundOnBreak,
@@ -329,7 +314,7 @@ class WebMonitorCoordinator(
                 )
                 if (isBrowserForeground()) {
                     overlayController.showBreakOverlay(
-                        appName = label,
+                        appName = triggeredLabel,
                         remainingSeconds = breakSec,
                         totalSeconds = breakSec,
                         reminderMessage = settings.reminderMessage,
@@ -373,13 +358,14 @@ class WebMonitorCoordinator(
         val breakRemSec = if (isOnBreak) ceil(remainingMillis / 1000.0).toInt() else 0
         val currentQueries = queriesProcessedCount
         lastPublishedQueryCount = currentQueries
+        val (activeDomain, activeLabel, activeElapsed) = sessionTracker.snapshot()
 
         _webLiveState.value = WebLiveState(
             isVpnRunning = isVpnActive,
             isWebGuardEnabled = settings.isWebGuardEnabled,
-            activeDomain = activeTimedDomain,
-            activeLabel = activeTimedLabel,
-            elapsedSeconds = timedElapsedSeconds,
+            activeDomain = activeDomain,
+            activeLabel = activeLabel,
+            elapsedSeconds = activeElapsed,
             sessionLimitSeconds = settings.webSessionLimitMinutes * 60,
             isOnWebBreak = isOnBreak,
             breakRemainingSeconds = breakRemSec,

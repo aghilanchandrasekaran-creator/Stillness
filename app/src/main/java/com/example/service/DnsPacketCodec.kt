@@ -9,6 +9,15 @@ import java.util.Locale
  */
 object DnsPacketCodec {
 
+    const val MAX_TUN_PACKET_BYTES = 4096
+    const val MAX_DNS_QUERY_BYTES = 1232
+    const val MAX_DNS_RESPONSE_BYTES = 2048
+    private const val MIN_DNS_HEADER_BYTES = 12
+    private const val MAX_DNS_LABEL_LENGTH = 63
+    private const val MAX_DNS_DOMAIN_LENGTH = 253
+    private const val MAX_DNS_QDCOUNT = 4
+    private const val MAX_DNS_ANCOUNT = 64
+
     data class ParsedDnsPacket(
         val ipVersion: Int,
         val srcIp: ByteArray,
@@ -21,7 +30,7 @@ object DnsPacketCodec {
     )
 
     fun parseUdpDnsPacket(packet: ByteArray, length: Int): ParsedDnsPacket? {
-        if (length < 28) return null
+        if (length < 28 || length > packet.size || length > MAX_TUN_PACKET_BYTES) return null
         val version = (packet[0].toInt() ushr 4) and 0x0F
 
         val ipHeaderLen: Int
@@ -34,8 +43,8 @@ object DnsPacketCodec {
             4 -> {
                 ipHeaderLen = (packet[0].toInt() and 0x0F) * 4
                 if (ipHeaderLen < 20 || length < ipHeaderLen + 8) return null
-                totalLen = readUShort(packet, 2).coerceAtMost(length)
-                if (totalLen < ipHeaderLen + 8) return null
+                totalLen = readUShort(packet, 2)
+                if (totalLen < ipHeaderLen + 8 || totalLen > length) return null
                 protocol = packet[9].toInt() and 0xFF
                 if (protocol != 17) return null // UDP only
                 srcIp = packet.copyOfRange(12, 16)
@@ -45,8 +54,8 @@ object DnsPacketCodec {
                 if (length < 48) return null
                 ipHeaderLen = 40
                 val payloadLen = readUShort(packet, 4)
-                totalLen = (40 + payloadLen).coerceAtMost(length)
-                if (totalLen < 48) return null
+                totalLen = 40 + payloadLen
+                if (totalLen < 48 || totalLen > length) return null
                 protocol = packet[6].toInt() and 0xFF
                 if (protocol != 17) return null // UDP only
                 srcIp = packet.copyOfRange(8, 24)
@@ -60,16 +69,18 @@ object DnsPacketCodec {
         if (dstPort != 53) return null
 
         val udpLen = readUShort(packet, ipHeaderLen + 4)
-        if (udpLen < 20) return null
+        if (udpLen < 20 || ipHeaderLen + udpLen > totalLen) return null
         val udpOffset = ipHeaderLen + 8
         val payloadEnd = minOf(totalLen, ipHeaderLen + udpLen)
-        if (payloadEnd <= udpOffset + 12) return null
+        val dnsLen = payloadEnd - udpOffset
+        if (dnsLen !in (MIN_DNS_HEADER_BYTES + 1)..MAX_DNS_QUERY_BYTES) return null
 
         val dnsPayload = packet.copyOfRange(udpOffset, payloadEnd)
         // Process standard DNS queries only (QR = 0, Opcode = 0)
         if ((dnsPayload[2].toInt() and 0xF8) != 0) return null
 
         val parsedQuestion = parseQueryDomain(dnsPayload) ?: return null
+        if (parsedQuestion.first.isBlank()) return null
 
         return ParsedDnsPacket(
             ipVersion = version,
@@ -84,36 +95,133 @@ object DnsPacketCodec {
     }
 
     fun parseQueryDomain(dnsPayload: ByteArray): Pair<String, Int>? {
-        if (dnsPayload.size < 13) return null
+        if (dnsPayload.size <= MIN_DNS_HEADER_BYTES || dnsPayload.size > MAX_DNS_QUERY_BYTES) return null
         val qdCount = readUShort(dnsPayload, 4)
-        if (qdCount <= 0) return null
+        if (qdCount !in 1..MAX_DNS_QDCOUNT) return null
 
         val sb = StringBuilder()
-        var offset = 12
+        var offset = MIN_DNS_HEADER_BYTES
         var guard = 0
+        var terminated = false
         while (offset < dnsPayload.size && guard < 128) {
             guard++
             val len = dnsPayload[offset].toInt() and 0xFF
             if (len == 0) {
                 offset += 1
+                terminated = true
                 break
             }
-            if ((len and 0xC0) == 0xC0) {
-                // Unexpected pointer in question; bail safely
+            if ((len and 0xC0) != 0 || len > MAX_DNS_LABEL_LENGTH) {
+                // Unexpected pointer or oversized label in question; bail safely
                 return null
             }
             offset += 1
             if (offset + len > dnsPayload.size) return null
             if (sb.isNotEmpty()) sb.append('.')
+            if (sb.length + len > MAX_DNS_DOMAIN_LENGTH) return null
             for (i in 0 until len) {
-                sb.append((dnsPayload[offset + i].toInt() and 0xFF).toChar())
+                val byteVal = dnsPayload[offset + i].toInt() and 0xFF
+                if (!isValidDnsLabelChar(byteVal)) return null
+                sb.append(byteVal.toChar())
             }
             offset += len
         }
 
-        if (sb.isEmpty() || offset + 4 > dnsPayload.size) return null
+        if (!terminated || sb.isEmpty() || offset + 4 > dnsPayload.size) return null
+        val normalized = sb.toString().trimEnd('.').lowercase(Locale.US)
+        if (normalized.length !in 1..MAX_DNS_DOMAIN_LENGTH) return null
         val questionEnd = offset + 4 // QTYPE (2) + QCLASS (2)
-        return sb.toString().trimEnd('.').lowercase(Locale.US) to questionEnd
+        return normalized to questionEnd
+    }
+
+    fun isValidDnsResponse(query: ByteArray, response: ByteArray): Boolean {
+        if (query.size < MIN_DNS_HEADER_BYTES || response.size !in MIN_DNS_HEADER_BYTES..MAX_DNS_RESPONSE_BYTES) {
+            return false
+        }
+        // Transaction ID must match the outgoing query
+        if (query[0] != response[0] || query[1] != response[1]) return false
+        // QR bit (MSB of byte 2) must indicate a DNS response (1)
+        if ((response[2].toInt() and 0x80) == 0) return false
+        // Opcode must match the outgoing query
+        if ((response[2].toInt() and 0x78) != (query[2].toInt() and 0x78)) return false
+        // Guard against nonsensical question counts
+        val queryQdCount = readUShort(query, 4)
+        val respQdCount = readUShort(response, 4)
+        if (respQdCount > MAX_DNS_QDCOUNT) return false
+        if (queryQdCount >= 1) {
+            if (respQdCount < 1) return false
+            val queryQ = parseQuestionTuple(query, MIN_DNS_HEADER_BYTES) ?: return false
+            val respQ = parseQuestionTuple(response, MIN_DNS_HEADER_BYTES) ?: return false
+            if (!queryQ.name.equals(respQ.name, ignoreCase = true)) return false
+            if (queryQ.qType != respQ.qType || queryQ.qClass != respQ.qClass) return false
+        }
+        return true
+    }
+
+    private data class DnsQuestionTuple(val name: String, val qType: Int, val qClass: Int)
+
+    private fun parseQuestionTuple(data: ByteArray, startOffset: Int): DnsQuestionTuple? {
+        val (name, afterName) = readDnsName(data, startOffset) ?: return null
+        if (afterName + 4 > data.size) return null
+        return DnsQuestionTuple(
+            name = name,
+            qType = readUShort(data, afterName),
+            qClass = readUShort(data, afterName + 2)
+        )
+    }
+
+    private fun readDnsName(data: ByteArray, startOffset: Int): Pair<String, Int>? {
+        if (startOffset < 0 || startOffset >= data.size) return null
+        val sb = StringBuilder()
+        var offset = startOffset
+        var endOffset = -1
+        var jumped = false
+        var jumps = 0
+        var guard = 0
+        while (offset < data.size && guard < 128) {
+            guard++
+            val len = data[offset].toInt() and 0xFF
+            if (len == 0) {
+                if (!jumped) endOffset = offset + 1
+                break
+            }
+            if ((len and 0xC0) == 0xC0) {
+                if (offset + 2 > data.size) return null
+                val pointer = ((len and 0x3F) shl 8) or (data[offset + 1].toInt() and 0xFF)
+                if (pointer >= data.size || pointer >= offset) {
+                    // Reject out-of-bounds or forward pointers to prevent loops
+                    return null
+                }
+                if (++jumps > 16) return null
+                if (!jumped) {
+                    endOffset = offset + 2
+                    jumped = true
+                }
+                offset = pointer
+                continue
+            }
+            if ((len and 0xC0) != 0 || len > MAX_DNS_LABEL_LENGTH) return null
+            offset += 1
+            if (offset + len > data.size) return null
+            if (sb.isNotEmpty()) sb.append('.')
+            if (sb.length + len > MAX_DNS_DOMAIN_LENGTH) return null
+            for (i in 0 until len) {
+                val byteVal = data[offset + i].toInt() and 0xFF
+                if (!isValidDnsLabelChar(byteVal)) return null
+                sb.append(byteVal.toChar())
+            }
+            offset += len
+        }
+        if (endOffset < 0 || sb.isEmpty()) return null
+        return sb.toString().trimEnd('.').lowercase(Locale.US) to endOffset
+    }
+
+    private fun isValidDnsLabelChar(byteVal: Int): Boolean {
+        return (byteVal in 'a'.code..'z'.code) ||
+            (byteVal in 'A'.code..'Z'.code) ||
+            (byteVal in '0'.code..'9'.code) ||
+            byteVal == '-'.code ||
+            byteVal == '_'.code
     }
 
     fun buildNxDomainDnsPayload(queryPayload: ByteArray, questionEndOffset: Int): ByteArray {
@@ -149,19 +257,21 @@ object DnsPacketCodec {
     }
 
     fun clampDnsResponseTtl(dnsResponse: ByteArray, maxTtlSeconds: Int): ByteArray {
-        if (dnsResponse.size < 12 || maxTtlSeconds <= 0) return dnsResponse
+        if (dnsResponse.size !in MIN_DNS_HEADER_BYTES..MAX_DNS_RESPONSE_BYTES || maxTtlSeconds <= 0) {
+            return dnsResponse
+        }
         val qdCount = readUShort(dnsResponse, 4)
         val anCount = readUShort(dnsResponse, 6)
-        if (qdCount == 0 || anCount == 0) return dnsResponse
+        if (qdCount !in 1..MAX_DNS_QDCOUNT || anCount !in 1..MAX_DNS_ANCOUNT) return dnsResponse
 
         val copy = dnsResponse.copyOf()
-        var offset = 12
+        var offset = MIN_DNS_HEADER_BYTES
 
         // Skip questions
         for (q in 0 until qdCount) {
             offset = skipDnsName(copy, offset) ?: return dnsResponse
+            if (offset + 4 > copy.size) return dnsResponse
             offset += 4 // QTYPE + QCLASS
-            if (offset > copy.size) return dnsResponse
         }
 
         // Clamp Answer RRs TTL
@@ -179,8 +289,8 @@ object DnsPacketCodec {
                 copy[offset + 6] = ((maxTtlSeconds ushr 8) and 0xFF).toByte()
                 copy[offset + 7] = (maxTtlSeconds and 0xFF).toByte()
             }
+            if (rdLen > copy.size - (offset + 10)) return copy
             offset += 10 + rdLen
-            if (offset > copy.size) return copy
         }
         return copy
     }
@@ -211,7 +321,7 @@ object DnsPacketCodec {
      * filtered DNS (UDP/53) without waiting for connection timeouts.
      */
     fun buildTcpRstIfApplicable(packet: ByteArray, length: Int): ByteArray? {
-        if (length < 40) return null
+        if (length < 40 || length > packet.size || length > MAX_TUN_PACKET_BYTES) return null
         val version = (packet[0].toInt() ushr 4) and 0x0F
 
         val ipHeaderLen: Int
@@ -224,8 +334,8 @@ object DnsPacketCodec {
             4 -> {
                 ipHeaderLen = (packet[0].toInt() and 0x0F) * 4
                 if (ipHeaderLen < 20 || length < ipHeaderLen + 20) return null
-                totalLen = readUShort(packet, 2).coerceAtMost(length)
-                if (totalLen < ipHeaderLen + 20) return null
+                totalLen = readUShort(packet, 2)
+                if (totalLen < ipHeaderLen + 20 || totalLen > length) return null
                 protocol = packet[9].toInt() and 0xFF
                 if (protocol != 6) return null // TCP only
                 srcIp = packet.copyOfRange(12, 16)
@@ -235,8 +345,8 @@ object DnsPacketCodec {
                 if (length < 60) return null
                 ipHeaderLen = 40
                 val payloadLen = readUShort(packet, 4)
-                totalLen = (40 + payloadLen).coerceAtMost(length)
-                if (totalLen < 60) return null
+                totalLen = 40 + payloadLen
+                if (totalLen < 60 || totalLen > length) return null
                 protocol = packet[6].toInt() and 0xFF
                 if (protocol != 6) return null // TCP only
                 srcIp = packet.copyOfRange(8, 24)
@@ -296,7 +406,7 @@ object DnsPacketCodec {
      * the TUN using ICMP Port Unreachable so Chrome falls back instantly to filtered UDP/53.
      */
     fun buildUdpPortUnreachableIfApplicable(packet: ByteArray, length: Int): ByteArray? {
-        if (length < 28) return null
+        if (length < 28 || length > packet.size || length > MAX_TUN_PACKET_BYTES) return null
         val version = (packet[0].toInt() ushr 4) and 0x0F
 
         val ipHeaderLen: Int
@@ -309,8 +419,8 @@ object DnsPacketCodec {
             4 -> {
                 ipHeaderLen = (packet[0].toInt() and 0x0F) * 4
                 if (ipHeaderLen < 20 || length < ipHeaderLen + 8) return null
-                totalLen = readUShort(packet, 2).coerceAtMost(length)
-                if (totalLen < ipHeaderLen + 8) return null
+                totalLen = readUShort(packet, 2)
+                if (totalLen < ipHeaderLen + 8 || totalLen > length) return null
                 protocol = packet[9].toInt() and 0xFF
                 if (protocol != 17) return null // UDP only
                 srcIp = packet.copyOfRange(12, 16)
@@ -320,8 +430,8 @@ object DnsPacketCodec {
                 if (length < 48) return null
                 ipHeaderLen = 40
                 val payloadLen = readUShort(packet, 4)
-                totalLen = (40 + payloadLen).coerceAtMost(length)
-                if (totalLen < 48) return null
+                totalLen = 40 + payloadLen
+                if (totalLen < 48 || totalLen > length) return null
                 protocol = packet[6].toInt() and 0xFF
                 if (protocol != 17) return null // UDP only
                 srcIp = packet.copyOfRange(8, 24)
@@ -607,6 +717,7 @@ object DnsPacketCodec {
     }
 
     private fun skipDnsName(data: ByteArray, startOffset: Int): Int? {
+        if (startOffset < 0 || startOffset >= data.size) return null
         var offset = startOffset
         var guard = 0
         while (offset < data.size && guard < 128) {
@@ -616,6 +727,8 @@ object DnsPacketCodec {
             if ((len and 0xC0) == 0xC0) {
                 return if (offset + 2 <= data.size) offset + 2 else null
             }
+            if ((len and 0xC0) != 0 || len > MAX_DNS_LABEL_LENGTH) return null
+            if (offset + 1 + len > data.size) return null
             offset += 1 + len
         }
         return null

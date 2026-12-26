@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,6 +61,7 @@ import com.example.domain.AnalyticsSummary
 import com.example.domain.BlockedAppWeeklyAverage
 import com.example.domain.DailyBucketPoint
 import com.example.domain.WeeklyDayPoint
+import com.example.ui.components.SettingsStyleCollapsingScaffold
 import com.example.ui.theme.StillnessThemeTokens
 import java.util.Calendar
 import kotlin.math.ceil
@@ -76,81 +77,63 @@ fun AnalyticsScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = StillnessThemeTokens.colors
+    val listState = rememberLazyListState()
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        SettingsStyleCollapsingScaffold(
+            title = "Analytics",
+            subtitle = "Daily rhythm and 7-day trends across apps you guard.",
+            listState = listState,
+            horizontalPadding = 20.dp,
+            verticalSpacing = 16.dp,
+            bottomPadding = 24.dp,
             modifier = Modifier
                 .widthIn(max = 640.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxSize()
         ) {
-            item {
-                AnalyticsHeader()
-            }
-
-            item {
-                AnimatedVisibility(visible = !summary.usageStatsGranted) {
-                    UsageAccessPromptCard(onEnableClick = onOpenUsageSettings)
+                item(key = "analytics_usage_prompt", contentType = "usage_prompt") {
+                    AnimatedVisibility(visible = !summary.usageStatsGranted) {
+                        UsageAccessPromptCard(onEnableClick = onOpenUsageSettings)
+                    }
                 }
-            }
 
-            item {
-                OverviewMetricsRow(summary = summary)
-            }
+                item(key = "analytics_overview_metrics", contentType = "overview_metrics") {
+                    OverviewMetricsRow(summary = summary)
+                }
 
-            item {
-                DailyUsageChartCard(
-                    buckets = summary.todayBuckets,
-                    todayTotalMinutes = summary.todayTotalMinutes,
-                    sessionLimitMinutes = sessionLimitMinutes
-                )
-            }
+                item(key = "analytics_daily_chart", contentType = "daily_chart") {
+                    DailyUsageChartCard(
+                        buckets = summary.todayBuckets,
+                        todayTotalMinutes = summary.todayTotalMinutes,
+                        sessionLimitMinutes = sessionLimitMinutes
+                    )
+                }
 
-            item {
-                WeeklyUsageBreakdownCard(
-                    weeklyDays = summary.weeklyDays,
-                    weeklyDailyAverageMinutes = summary.weeklyDailyAverageMinutes,
-                    weeklyTotalMinutes = summary.weeklyTotalMinutes
-                )
-            }
+                item(key = "analytics_weekly_chart", contentType = "weekly_chart") {
+                    WeeklyUsageBreakdownCard(
+                        weeklyDays = summary.weeklyDays,
+                        weeklyDailyAverageMinutes = summary.weeklyDailyAverageMinutes,
+                        weeklyTotalMinutes = summary.weeklyTotalMinutes
+                    )
+                }
 
-            item {
-                BlockedAppsWeeklyAverageCard(
-                    apps = summary.blockedAppAverages,
-                    overallWeeklyDailyAverageMinutes = summary.weeklyDailyAverageMinutes,
-                    onNavigateToApps = onNavigateToApps
-                )
-            }
+                item(key = "analytics_blocked_averages", contentType = "blocked_averages") {
+                    BlockedAppsWeeklyAverageCard(
+                        apps = summary.blockedAppAverages,
+                        overallWeeklyDailyAverageMinutes = summary.weeklyDailyAverageMinutes,
+                        onNavigateToApps = onNavigateToApps
+                    )
+                }
 
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-            }
+                item(key = "analytics_bottom_spacer", contentType = "spacer") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
         }
-    }
-}
-
-@Composable
-private fun AnalyticsHeader() {
-    val tokens = StillnessThemeTokens.colors
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = "Analytics",
-            style = MaterialTheme.typography.headlineMedium,
-            color = tokens.textPrimary
-        )
-        Text(
-            text = "Daily rhythm and 7-day trends across apps you guard.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = tokens.textSecondary
-        )
     }
 }
 

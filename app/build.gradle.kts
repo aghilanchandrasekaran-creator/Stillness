@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.stillness.qrzwkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.3.5"
+    versionCode = 11
+    versionName = "1.3.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -39,7 +39,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -61,7 +62,7 @@ android {
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
-    includeInApk = false
+    includeInApk = true
     includeInBundle = true
   }
 }

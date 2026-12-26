@@ -27,7 +27,10 @@
     <string name="resume_guard_notification_title">Stillness Focus Guard paused by system</string>
     <string name="resume_guard_notification_text">Tap to resume background app monitoring and allow Unrestricted Battery.</string>
 
-    <!-- Strict Break and Anti-Uninstall Device Admin -->
-    <string name="device_admin_label">Stillness Strict Focus Guard</string>
-    <string name="device_admin_description">Prevents uninstalling or force-stopping Stillness while an eye-rest break is active.</string>
+    <!-- Optional Device Admin confirmation step -->
+    <string name="device_admin_label">Stillness Focus Guard</string>
+    <string name="device_admin_description">Adds a confirmation step before deactivation in Settings. It can be deactivated at any time and cannot prevent force-stop or uninstall.</string>
+
+    <string name="grayscale_restore_warning_title">Grayscale is still active</string>
+    <string name="grayscale_restore_warning_text">Open Stillness or re-grant WRITE_SECURE_SETTINGS to restore colors.</string>
 </resources>

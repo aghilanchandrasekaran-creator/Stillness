@@ -29,6 +29,7 @@ class NotificationHelper(private val context: Context) {
         const val SERVICE_NOTIFICATION_ID = 4003
         const val RESUME_GUARD_NOTIFICATION_ID = 4004
         const val WEB_SHIELD_NOTIFICATION_ID = 4005
+        const val GRAYSCALE_WARNING_NOTIFICATION_ID = 4006
     }
 
     init {
@@ -37,36 +38,39 @@ class NotificationHelper(private val context: Context) {
 
     private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            runCatching {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
 
-            val monitorChannel = NotificationChannel(
-                CHANNEL_MONITOR_ID,
-                context.getString(R.string.notification_channel_monitor_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = context.getString(R.string.notification_channel_monitor_desc)
-                setShowBadge(false)
+                val monitorChannel = NotificationChannel(
+                    CHANNEL_MONITOR_ID,
+                    context.getString(R.string.notification_channel_monitor_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = context.getString(R.string.notification_channel_monitor_desc)
+                    setShowBadge(false)
+                }
+
+                val breakChannel = NotificationChannel(
+                    CHANNEL_BREAK_ID,
+                    context.getString(R.string.notification_channel_break_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.notification_channel_break_desc)
+                    enableVibration(true)
+                    val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    setSound(
+                        soundUri,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }
+
+                manager.createNotificationChannel(monitorChannel)
+                manager.createNotificationChannel(breakChannel)
             }
-
-            val breakChannel = NotificationChannel(
-                CHANNEL_BREAK_ID,
-                context.getString(R.string.notification_channel_break_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.notification_channel_break_desc)
-                enableVibration(true)
-                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                setSound(
-                    soundUri,
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-            }
-
-            manager.createNotificationChannel(monitorChannel)
-            manager.createNotificationChannel(breakChannel)
         }
     }
 
@@ -144,7 +148,7 @@ class NotificationHelper(private val context: Context) {
     }
 
     fun clearLiveTimerNotification() {
-        NotificationManagerCompat.from(context).cancel(MONITOR_NOTIFICATION_ID)
+        runCatching { NotificationManagerCompat.from(context).cancel(MONITOR_NOTIFICATION_ID) }
     }
 
     fun sendBreakReminderNotification(
@@ -195,7 +199,7 @@ class NotificationHelper(private val context: Context) {
     }
 
     fun clearBreakNotification() {
-        NotificationManagerCompat.from(context).cancel(BREAK_NOTIFICATION_ID)
+        runCatching { NotificationManagerCompat.from(context).cancel(BREAK_NOTIFICATION_ID) }
     }
 
     fun sendDailyLimitNotification(
@@ -272,7 +276,42 @@ class NotificationHelper(private val context: Context) {
     }
 
     fun clearResumeGuardNotification() {
-        NotificationManagerCompat.from(context).cancel(RESUME_GUARD_NOTIFICATION_ID)
+        runCatching { NotificationManagerCompat.from(context).cancel(RESUME_GUARD_NOTIFICATION_ID) }
+    }
+
+    fun sendGrayscaleRestoreWarningNotification() {
+        if (!canNotify()) return
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            6,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_BREAK_ID)
+            .setSmallIcon(R.drawable.ic_stat_stillness)
+            .setContentTitle(context.getString(R.string.grayscale_restore_warning_title))
+            .setContentText(context.getString(R.string.grayscale_restore_warning_text))
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(context.getString(R.string.grayscale_restore_warning_text))
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(GRAYSCALE_WARNING_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun clearGrayscaleRestoreWarningNotification() {
+        runCatching { NotificationManagerCompat.from(context).cancel(GRAYSCALE_WARNING_NOTIFICATION_ID) }
     }
 
     private fun triggerGentleVibration() {
@@ -295,11 +334,17 @@ class NotificationHelper(private val context: Context) {
     }
 
     private fun canNotify(): Boolean {
+        val systemEnabled = runCatching {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }.getOrDefault(false)
+        if (!systemEnabled) return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         } else {
             true
         }

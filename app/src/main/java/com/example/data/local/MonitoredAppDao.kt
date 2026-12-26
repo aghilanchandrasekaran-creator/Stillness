@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -22,6 +23,18 @@ interface MonitoredAppDao {
 
     @Query("UPDATE monitored_apps SET dailyOpenCount = :count, lastOpenCountDate = :date WHERE packageName = :packageName")
     suspend fun updateOpenCount(packageName: String, count: Int, date: String)
+
+    @Query(
+        "UPDATE monitored_apps SET dailyOpenCount = CASE WHEN lastOpenCountDate = :date THEN dailyOpenCount + 1 ELSE 1 END, " +
+            "lastOpenCountDate = :date WHERE packageName = :packageName"
+    )
+    suspend fun incrementOpenCountSql(packageName: String, date: String)
+
+    @Transaction
+    suspend fun incrementDailyOpenCountAtomic(packageName: String, date: String): Int {
+        incrementOpenCountSql(packageName, date)
+        return getAppByPackage(packageName)?.dailyOpenCount ?: 0
+    }
 
     @Query("UPDATE monitored_apps SET dailyOpenCount = 0, lastOpenCountDate = :date")
     suspend fun resetAllOpenCounts(date: String)

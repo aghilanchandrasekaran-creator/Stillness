@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -69,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -79,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.BreakHistoryEntity
 import com.example.ui.WellnessUiState
+import com.example.ui.components.ElasticScrollContainer
+import com.example.ui.components.rememberPremiumFlingBehavior
 import com.example.ui.theme.StillnessThemeTokens
 import com.example.ui.theme.WarmOffWhite
 import com.example.ui.theme.artworkTintColorFilter
@@ -109,6 +113,8 @@ fun DashboardScreen(
     val live = state.liveState
     val settings = state.settings
     val perms = state.permissionStatus
+    val listState = rememberLazyListState()
+    val flingBehavior = rememberPremiumFlingBehavior()
 
     Box(
         modifier = modifier
@@ -116,90 +122,102 @@ fun DashboardScreen(
             .background(tokens.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        ElasticScrollContainer(
             modifier = Modifier
                 .widthIn(max = 640.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxSize()
         ) {
-            // 1. Minimalist Wellness Thumbnail Hero Card
-            item {
-                WellnessHeroCard(
-                    isMonitoringEnabled = settings.isMonitoringEnabled,
-                    hasUsageAccess = perms.usageStatsEnabled,
-                    isServiceConnected = live.isServiceConnected,
-                    isOnBreak = live.isOnBreak,
-                    monitoredCount = state.monitoredApps.size,
-                    sessionLimitMinutes = settings.sessionLimitMinutes,
-                    onToggleMonitoring = onToggleMonitoring,
-                    isLocked = state.isSettingsLocked
-                )
-            }
-
-            // 2. Active Break Cooldown OR Active Session Progress Card
-            item {
-                if (live.isOnBreak) {
-                    ActiveBreakCooldownCard(
-                        appName = live.breakReasonAppName,
-                        remainingSeconds = live.breakRemainingSeconds,
-                        totalSeconds = live.breakTotalSeconds,
-                        reminderMessage = live.reminderMessage,
-                        onOpenBreakScreen = onOpenBreakLockScreen
-                    )
-                } else {
-                    ActiveFocusStatusCard(
-                        activeAppName = live.activeAppName,
-                        isCurrentlyInForeground = live.activePackageName != null,
-                        elapsedSeconds = live.elapsedSeconds,
-                        limitSeconds = live.sessionLimitSeconds,
-                        breakMinutes = settings.breakDurationMinutes,
-                        isGuardReady = perms.usageStatsEnabled &&
-                            live.isServiceConnected &&
-                            settings.isMonitoringEnabled &&
-                            state.monitoredApps.isNotEmpty(),
-                        onCustomizeTimers = onNavigateToSettings
+            LazyColumn(
+                state = listState,
+                flingBehavior = flingBehavior,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // 1. Minimalist Wellness Thumbnail Hero Card with subtle scroll parallax
+                item(key = "dash_hero", contentType = "hero") {
+                    WellnessHeroCard(
+                        isMonitoringEnabled = settings.isMonitoringEnabled,
+                        hasUsageAccess = perms.usageStatsEnabled,
+                        isServiceConnected = live.isServiceConnected,
+                        isOnBreak = live.isOnBreak,
+                        monitoredCount = state.monitoredApps.size,
+                        sessionLimitMinutes = settings.sessionLimitMinutes,
+                        onToggleMonitoring = onToggleMonitoring,
+                        isLocked = state.isSettingsLocked,
+                        scrollOffsetProvider = {
+                            if (listState.firstVisibleItemIndex == 0) {
+                                listState.firstVisibleItemScrollOffset.toFloat()
+                            } else {
+                                0f
+                            }
+                        }
                     )
                 }
-            }
 
-            // 3. Guided Permissions Setup Card (shown prominently if any core permission or battery exemption is missing)
-            item {
-                AnimatedVisibility(visible = !perms.allCoreGranted || !perms.batteryOptimizationIgnored) {
-                    PermissionChecklistCard(
-                        usageStatsGranted = perms.usageStatsEnabled,
-                        overlayGranted = perms.overlayEnabled,
-                        notificationsGranted = perms.notificationsEnabled,
+                // 2. Active Break Cooldown OR Active Session Progress Card
+                item(key = "dash_active_status", contentType = "active_status") {
+                    if (live.isOnBreak) {
+                        ActiveBreakCooldownCard(
+                            appName = live.breakReasonAppName,
+                            remainingSeconds = live.breakRemainingSeconds,
+                            totalSeconds = live.breakTotalSeconds,
+                            reminderMessage = live.reminderMessage,
+                            onOpenBreakScreen = onOpenBreakLockScreen
+                        )
+                    } else {
+                        ActiveFocusStatusCard(
+                            activeAppName = live.activeAppName,
+                            isCurrentlyInForeground = live.activePackageName != null,
+                            elapsedSeconds = live.elapsedSeconds,
+                            limitSeconds = live.sessionLimitSeconds,
+                            breakMinutes = settings.breakDurationMinutes,
+                            isGuardReady = perms.usageStatsEnabled &&
+                                live.isServiceConnected &&
+                                settings.isMonitoringEnabled &&
+                                state.monitoredApps.isNotEmpty(),
+                            onCustomizeTimers = onNavigateToSettings
+                        )
+                    }
+                }
+
+                // 3. Guided Permissions Setup Card (shown prominently if any core permission or battery exemption is missing)
+                item(key = "dash_permissions", contentType = "permissions") {
+                    AnimatedVisibility(visible = !perms.allCoreGranted || !perms.batteryOptimizationIgnored) {
+                        PermissionChecklistCard(
+                            usageStatsGranted = perms.usageStatsEnabled,
+                            overlayGranted = perms.overlayEnabled,
+                            notificationsGranted = perms.notificationsEnabled,
+                            batteryUnrestricted = perms.batteryOptimizationIgnored,
+                            onOpenUsageStats = onOpenUsageSettings,
+                            onOpenOverlay = onOpenOverlaySettings,
+                            onRequestNotifications = onRequestNotificationPermission,
+                            onRequestBatteryOptimization = onRequestBatteryOptimization
+                        )
+                    }
+                }
+
+                // 3b. Manufacturer Background Guarantee Card
+                item(key = "dash_oem_guard", contentType = "oem_guard") {
+                    val serviceOffline = settings.isMonitoringEnabled && perms.usageStatsEnabled && !live.isServiceConnected
+                    ManufacturerBackgroundCard(
+                        deviceInfo = state.deviceInfo,
+                        brandGuide = state.brandGuide,
                         batteryUnrestricted = perms.batteryOptimizationIgnored,
-                        onOpenUsageStats = onOpenUsageSettings,
-                        onOpenOverlay = onOpenOverlaySettings,
-                        onRequestNotifications = onRequestNotificationPermission,
-                        onRequestBatteryOptimization = onRequestBatteryOptimization
+                        exactAlarmsAllowed = perms.exactAlarmsAllowed,
+                        strictKeepAliveEnabled = settings.strictKeepAliveEnabled,
+                        serviceOffline = serviceOffline,
+                        jobSchedulerActive = perms.jobSchedulerActive,
+                        onRestartGuard = onRestartGuardService,
+                        onOpenManufacturerSettings = onOpenManufacturerSettings,
+                        onRequestBatteryOptimization = onRequestBatteryOptimization,
+                        onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+                        onTestWatchdogs = onTestWatchdog
                     )
                 }
-            }
 
-            // 3b. Manufacturer Background Guarantee Card
-            item {
-                val serviceOffline = settings.isMonitoringEnabled && perms.usageStatsEnabled && !live.isServiceConnected
-                ManufacturerBackgroundCard(
-                    deviceInfo = state.deviceInfo,
-                    brandGuide = state.brandGuide,
-                    batteryUnrestricted = perms.batteryOptimizationIgnored,
-                    exactAlarmsAllowed = perms.exactAlarmsAllowed,
-                    strictKeepAliveEnabled = settings.strictKeepAliveEnabled,
-                    serviceOffline = serviceOffline,
-                    jobSchedulerActive = perms.jobSchedulerActive,
-                    onRestartGuard = onRestartGuardService,
-                    onOpenManufacturerSettings = onOpenManufacturerSettings,
-                    onRequestBatteryOptimization = onRequestBatteryOptimization,
-                    onOpenExactAlarmSettings = onOpenExactAlarmSettings,
-                    onTestWatchdogs = onTestWatchdog
-                )
-            }
-
-            // 4. Today's Wellness Summary Metrics
-            item {
+                // 4. Today's Wellness Summary Metrics
+                item(key = "dash_metrics", contentType = "metrics") {
                 val totalGuardedMinutes = state.todayBreaks.sumOf { it.usageDurationSeconds } / 60
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -224,7 +242,7 @@ fun DashboardScreen(
             }
 
             // 5. Monitored Apps Quick Summary / Empty State
-            item {
+            item(key = "dash_monitored_summary", contentType = "monitored_summary") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -306,7 +324,7 @@ fun DashboardScreen(
             }
 
             // 6. Recent Eye-Rest Break History
-            item {
+            item(key = "dash_breaks_header", contentType = "section_header") {
                 Text(
                     text = "Recent Eye-Rest Breaks",
                     style = MaterialTheme.typography.titleMedium,
@@ -316,7 +334,7 @@ fun DashboardScreen(
             }
 
             if (state.recentBreaks.isEmpty()) {
-                item {
+                item(key = "dash_breaks_empty", contentType = "empty_state") {
                     Card(
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = tokens.surface),
@@ -344,12 +362,19 @@ fun DashboardScreen(
                     }
                 }
             } else {
-                items(state.recentBreaks.take(8), key = { it.id }) { item ->
-                    BreakHistoryRow(entry = item)
+                items(
+                    items = state.recentBreaks.take(8),
+                    key = { it.id },
+                    contentType = { "break_history_row" }
+                ) { item ->
+                    Box(modifier = Modifier.animateItem()) {
+                        BreakHistoryRow(entry = item)
+                    }
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(12.dp)) }
+            item(key = "dash_bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
+        }
         }
     }
 }
@@ -363,7 +388,8 @@ private fun WellnessHeroCard(
     monitoredCount: Int,
     sessionLimitMinutes: Int,
     onToggleMonitoring: (Boolean) -> Unit,
-    isLocked: Boolean
+    isLocked: Boolean,
+    scrollOffsetProvider: () -> Float = { 0f }
 ) {
     val tokens = StillnessThemeTokens.colors
     Card(
@@ -380,7 +406,14 @@ private fun WellnessHeroCard(
                 Image(
                     painter = painterResource(id = R.drawable.img_wellness_thumbnail_1796750600621),
                     contentDescription = stringResource(R.string.cd_wellness_thumbnail),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val offset = scrollOffsetProvider().coerceIn(0f, 400f)
+                            translationY = offset * 0.28f
+                            scaleX = 1.04f
+                            scaleY = 1.04f
+                        },
                     contentScale = ContentScale.Crop,
                     colorFilter = artworkTintColorFilter(tokens.accentPalette)
                 )

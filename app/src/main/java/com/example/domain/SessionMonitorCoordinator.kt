@@ -2,6 +2,8 @@ package com.example.domain
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
 import com.example.data.local.MonitoredAppEntity
 import com.example.data.preferences.WellnessSettings
@@ -22,6 +24,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.ceil
 
@@ -35,10 +39,85 @@ class SessionMonitorCoordinator(
     private val settingsRepository: WellnessSettingsRepository,
     private val wellnessRepository: WellnessRepository,
     private val notificationHelper: NotificationHelper,
-    private val overlayController: BreakOverlayController
+    private val overlayController: BreakOverlayController,
+    private val grayscaleController: GrayscaleController = GrayscaleController.create(context)
 ) {
+    companion object {
+        private const val MAX_RECOVERED_GAP_SECONDS = 300
+
+        private val EXPLICIT_BROWSER_PACKAGES = setOf(
+            "com.android.chrome",
+            "com.chrome.beta",
+            "com.chrome.dev",
+            "com.chrome.canary",
+            "com.sec.android.app.sbrowser",
+            "com.sec.android.app.sbrowser.beta",
+            "org.mozilla.firefox",
+            "org.mozilla.firefox_beta",
+            "org.mozilla.fenix",
+            "org.mozilla.focus",
+            "com.microsoft.emmx",
+            "com.brave.browser",
+            "com.brave.browser_beta",
+            "com.opera.browser",
+            "com.opera.mini.native",
+            "com.opera.gx",
+            "com.duckduckgo.mobile.android",
+            "com.hihonor.browser",
+            "com.huawei.browser",
+            "com.vivaldi.browser",
+            "com.kiwibrowser.browser",
+            "com.UCMobile.intl",
+            "com.yandex.browser"
+        )
+
+        fun shouldEnableGrayscale(
+            featureEnabled: Boolean,
+            isMonitoringEnabled: Boolean,
+            isScreenInteractive: Boolean,
+            isAppBreakActive: Boolean,
+            isDailyLimitLocked: Boolean,
+            activeMonitoredPackage: String?,
+            isPaymentApp: Boolean
+        ): Boolean {
+            return featureEnabled &&
+                isMonitoringEnabled &&
+                isScreenInteractive &&
+                !isAppBreakActive &&
+                !isDailyLimitLocked &&
+                activeMonitoredPackage != null &&
+                !isPaymentApp
+        }
+
+        fun shouldResetAfterGrace(
+            lastLeftMillis: Long,
+            nowMillis: Long,
+            graceResetSeconds: Int
+        ): Boolean {
+            if (lastLeftMillis <= 0L || graceResetSeconds <= 0) return false
+            return (nowMillis - lastLeftMillis) > graceResetSeconds * 1000L
+        }
+
+        fun isDailyLimitLockExpired(
+            lockDate: String,
+            todayDate: String,
+            maxDailyOpens: Int,
+            effectiveOpens: Int
+        ): Boolean {
+            if (maxDailyOpens <= 0) return true
+            if (lockDate.isNotEmpty() && lockDate != todayDate) return true
+            return effectiveOpens < maxDailyOpens
+        }
+
+        fun capRecoveredGapSeconds(gapSeconds: Int, sessionLimitMinutes: Int): Int {
+            if (gapSeconds <= 0) return 0
+            val maxAllowed = minOf(MAX_RECOVERED_GAP_SECONDS, sessionLimitMinutes.coerceAtLeast(1) * 60)
+            return gapSeconds.coerceIn(1, maxAllowed)
+        }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val tickerWakeSignal = Channel<Unit>(Channel.CONFLATED)
+    private val advanceMutex = Mutex()
 
     private val _liveState = MutableStateFlow(LiveMonitorState())
     val liveState: StateFlow<LiveMonitorState> = _liveState.asStateFlow()
@@ -89,6 +168,12 @@ class SessionMonitorCoordinator(
     private var dailyLimitLockAppName: String = ""
 
     @Volatile
+    private var dailyLimitLockPackage: String? = null
+
+    @Volatile
+    private var dailyLimitLockDate: String = ""
+
+    @Volatile
     private var dailyLimitUsedCount: Int = 0
 
     @Volatile
@@ -115,6 +200,15 @@ class SessionMonitorCoordinator(
     @Volatile
     private var lastObservedRawPackage: String? = null
 
+    @Volatile
+    private var cachedBrowserPackages: Set<String> = EXPLICIT_BROWSER_PACKAGES
+
+    @Volatile
+    private var cachedLauncherPackages: Set<String> = emptySet()
+
+    @Volatile
+    private var lastPackageCacheRefreshMs: Long = 0L
+
     private val stateLock = Any()
 
     val lastPersistedSessionAtMillis: Long
@@ -133,6 +227,7 @@ class SessionMonitorCoordinator(
     fun detachService() {
         serviceBridge = null
         lastActiveTickElapsedMs = 0L
+        grayscaleController.restoreIfApplied()
         _liveState.update { it.copy(isServiceConnected = false) }
     }
 
@@ -154,6 +249,7 @@ class SessionMonitorCoordinator(
                 lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
             }
         }
+        syncGrayscaleState(now)
         if (!interactive) {
             persistActiveSessionIfNeeded(force = true, now = now)
         }
@@ -162,6 +258,55 @@ class SessionMonitorCoordinator(
 
     fun isBrowserInForeground(): Boolean = isBrowserCurrentlyForeground
 
+    fun isExcludedSurfaceInForeground(): Boolean {
+        val pkg = lastObservedRawPackage ?: return false
+        if (pkg == context.packageName || pkg == "com.android.systemui") return true
+        refreshDynamicPackageCachesIfNeeded()
+        return pkg in cachedLauncherPackages
+    }
+
+    private fun refreshDynamicPackageCachesIfNeeded() {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (lastPackageCacheRefreshMs != 0L && (nowElapsed - lastPackageCacheRefreshMs) < 60_000L) {
+            return
+        }
+        lastPackageCacheRefreshMs = nowElapsed
+        val pm = context.packageManager
+        runCatching {
+            val browserIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
+            val browserInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    browserIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(browserIntent, 0)
+            }
+            val dynamicBrowsers = browserInfos.mapNotNull { it.activityInfo?.packageName?.lowercase() }
+            cachedBrowserPackages = EXPLICIT_BROWSER_PACKAGES + dynamicBrowsers
+        }
+        runCatching {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val resolvedHome = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveActivity(
+                    homeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            val defaultLauncher = resolvedHome?.activityInfo?.packageName
+            val launchers = if (defaultLauncher != null && defaultLauncher != "android") {
+                setOf(defaultLauncher)
+            } else {
+                emptySet()
+            }
+            cachedLauncherPackages = launchers
+        }
+    }
+
     private fun isProtectedPaymentApp(packageName: String?): Boolean {
         return packageName == "com.google.android.apps.nbu.paisa.user" ||
             packageName == "com.google.android.apps.walletnfcrel"
@@ -169,22 +314,9 @@ class SessionMonitorCoordinator(
 
     private fun isBrowserPackage(packageName: String?): Boolean {
         if (packageName == null) return false
+        refreshDynamicPackageCachesIfNeeded()
         val lower = packageName.lowercase()
-        return lower == "com.android.chrome" ||
-            lower.startsWith("com.chrome.") ||
-            lower == "com.sec.android.app.sbrowser" ||
-            lower == "org.mozilla.firefox" ||
-            lower == "org.mozilla.focus" ||
-            lower == "com.microsoft.emmx" ||
-            lower == "com.brave.browser" ||
-            lower == "com.opera.browser" ||
-            lower == "com.opera.mini.native" ||
-            lower == "com.duckduckgo.mobile.android" ||
-            lower == "com.hihonor.browser" ||
-            lower == "com.huawei.browser" ||
-            lower == "com.vivaldi.browser" ||
-            lower == "com.kiwibrowser.browser" ||
-            lower.contains("browser")
+        return lower in cachedBrowserPackages || lower.startsWith("com.chrome.")
     }
 
     fun onForegroundPackageObserved(
@@ -194,34 +326,71 @@ class SessionMonitorCoordinator(
     ) {
         if (packageName == "com.android.systemui") return
 
+        val now = System.currentTimeMillis()
+        val settings = currentSettings
+        val isAppBreakActive = settings.breakEndTimestampMillis > now
+        val isWebBreakActive = settings.webBreakEndTimestampMillis > now
+
         lastObservedRawPackage = packageName
         isBrowserCurrentlyForeground = isBrowserPackage(packageName)
 
+        // Reset stale daily-limit lock across midnight or setting changes
+        if (dailyLimitLockActive) {
+            val lockedPkg = dailyLimitLockPackage
+            val lockedApp = lockedPkg?.let { monitoredAppsMap[it] }
+            val effectiveOpens = lockedApp?.let { wellnessRepository.effectiveDailyOpenCount(it) } ?: 0
+            if (isDailyLimitLockExpired(dailyLimitLockDate, wellnessRepository.todayDateString(), settings.maxDailyOpens, effectiveOpens)) {
+                clearDailyLimitStateOnly()
+            }
+        }
+
         if (isProtectedPaymentApp(packageName)) {
+            val hadTracked = synchronized(stateLock) {
+                if (trackedAppPackage != null) {
+                    true
+                } else {
+                    false
+                }
+            }
+            // Flush pending usage session before clearing tracked package
+            if (hadTracked) {
+                persistActiveSessionIfNeeded(force = true, now = now)
+            }
+            synchronized(stateLock) {
+                if (trackedAppPackage != null) {
+                    trackedAppPackage = null
+                    trackedAppName = null
+                    lastLeftMonitoredAtMillis = now
+                    lastActiveTickElapsedMs = 0L
+                }
+            }
             currentForegroundPackage = null
-            overlayController.dismissOverlay()
+            grayscaleController.setGrayscaleActive(false)
+            // Never dismiss an active break or daily-limit overlay just because a payment app flashed
+            if (!isAppBreakActive && !isWebBreakActive && !dailyLimitLockActive) {
+                overlayController.dismissOverlay()
+            }
+            wakeTicker()
             return
         }
 
-        val settings = currentSettings
         val monitored = if (packageName != null) monitoredAppsMap[packageName] else null
         // Only retain monitored package names in memory; discard unmonitored/payment apps
         currentForegroundPackage = monitored?.packageName
 
-        // Check active strict break cooldown first (app or web break)
-        val now = System.currentTimeMillis()
-        val isAppBreakActive = settings.breakEndTimestampMillis > now
-        val isWebBreakActive = settings.webBreakEndTimestampMillis > now
-
         if (monitored == null && packageName != context.packageName) {
-            val elapsedSinceLock = SystemClock.elapsedRealtime() - lastLockEnforcedElapsedMs
-            if (packageName != null || lastLockEnforcedElapsedMs == 0L || elapsedSinceLock >= 1_500L) {
-                overlayController.dismissOverlay()
+            val inLockedBrowser = isWebBreakActive && isBrowserCurrentlyForeground
+            if (!inLockedBrowser) {
+                val elapsedSinceLock = SystemClock.elapsedRealtime() - lastLockEnforcedElapsedMs
+                if (packageName != null || lastLockEnforcedElapsedMs == 0L || elapsedSinceLock >= 1_500L) {
+                    overlayController.dismissOverlay()
+                }
             }
         }
 
         if (isAppBreakActive || isWebBreakActive) {
             if (isAppBreakActive && monitored != null) {
+                grayscaleController.setGrayscaleActive(false)
                 val nowElapsed = SystemClock.elapsedRealtime()
                 if (lastLockEnforcedPackage != monitored.packageName ||
                     (nowElapsed - lastLockEnforcedElapsedMs) >= 1_800L
@@ -230,12 +399,24 @@ class SessionMonitorCoordinator(
                 }
                 return
             }
+            if (isWebBreakActive && isBrowserCurrentlyForeground && packageName != null) {
+                grayscaleController.setGrayscaleActive(false)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (lastLockEnforcedPackage != packageName ||
+                    (nowElapsed - lastLockEnforcedElapsedMs) >= 1_800L
+                ) {
+                    enforceStrictBreakLock(settings.lastBrokenWebLabel, packageName)
+                }
+                return
+            }
             if (isAppBreakActive) {
+                grayscaleController.setGrayscaleActive(false)
                 return
             }
         }
 
         if (!settings.isMonitoringEnabled) {
+            grayscaleController.setGrayscaleActive(false)
             if (trackedAppPackage != null || continuousElapsedSeconds > 0 || sessionOwnerPackage != null) {
                 resetTrackingState()
             }
@@ -264,9 +445,23 @@ class SessionMonitorCoordinator(
 
             var switchedFromOtherApp = false
             var becameActive = false
+            var graceExpired = false
 
             synchronized(stateLock) {
+                if (lastLeftMonitoredAtMillis > 0L &&
+                    shouldResetAfterGrace(lastLeftMonitoredAtMillis, now, settings.graceResetSeconds)
+                ) {
+                    continuousElapsedSeconds = 0
+                    sessionOwnerElapsedSeconds = 0
+                    lastPersistedElapsedSeconds = 0
+                    lastPersistedAtMillis = 0L
+                    sessionOwnerPackage = null
+                    sessionOwnerName = null
+                    graceExpired = true
+                }
+
                 if (trackedAppPackage == monitored.packageName && !dailyLimitLockActive) {
+                    lastLeftMonitoredAtMillis = 0L
                     if (isScreenInteractive && lastActiveTickElapsedMs == 0L) {
                         lastActiveTickElapsedMs = SystemClock.elapsedRealtime()
                     }
@@ -284,11 +479,16 @@ class SessionMonitorCoordinator(
                 }
             }
 
+            if (graceExpired) {
+                scope.launch { settingsRepository.clearActiveSessionProgress() }
+            }
+
             if (switchedFromOtherApp) {
                 flushPendingUsageSession(wasBlocked = false, keepContinuousTimer = true)
             }
 
             if (recoveredGapSeconds > 0 && isScreenInteractive) {
+                syncGrayscaleState(now)
                 applyRecoveredForegroundGap(
                     pkg = monitored.packageName,
                     appName = monitored.appName,
@@ -296,9 +496,12 @@ class SessionMonitorCoordinator(
                     now = now,
                     settings = settings
                 )
-            } else if (becameActive) {
-                wakeTicker()
-                publishSnapshot()
+            } else {
+                syncGrayscaleState(now)
+                if (becameActive || graceExpired) {
+                    wakeTicker()
+                    publishSnapshot()
+                }
             }
         } else {
             val pausedNow = synchronized(stateLock) {
@@ -312,21 +515,37 @@ class SessionMonitorCoordinator(
                     false
                 }
             }
+            grayscaleController.setGrayscaleActive(false)
             if (pausedNow) {
-                // Keep cumulative elapsed seconds intact until a full break cooldown completes
                 persistActiveSessionIfNeeded(force = true, now = now)
                 wakeTicker()
                 publishSnapshot()
             }
         }
+
+        // Safety restore if grayscale somehow remained active when guard conditions are false
+        if (grayscaleController.isGrayscaleActive()) {
+            syncGrayscaleState(now)
+        }
+    }
+
+    private fun clearDailyLimitStateOnly() {
+        dailyLimitLockActive = false
+        dailyLimitLockAppName = ""
+        dailyLimitLockPackage = null
+        dailyLimitLockDate = ""
+        dailyLimitUsedCount = 0
+        dailyLimitMaxCount = 0
     }
 
     fun clearDailyLimitPresentation() {
-        dailyLimitLockActive = false
-        dailyLimitLockAppName = ""
-        dailyLimitUsedCount = 0
-        dailyLimitMaxCount = 0
-        overlayController.dismissOverlay()
+        val now = System.currentTimeMillis()
+        val settings = currentSettings
+        val hasActiveBreak = settings.breakEndTimestampMillis > now || settings.webBreakEndTimestampMillis > now
+        clearDailyLimitStateOnly()
+        if (!hasActiveBreak) {
+            overlayController.dismissOverlay()
+        }
         publishSnapshot()
     }
 
@@ -340,6 +559,7 @@ class SessionMonitorCoordinator(
     }
 
     fun triggerTestBreak(durationSeconds: Int = 15) {
+        grayscaleController.setGrayscaleActive(false)
         scope.launch {
             val now = System.currentTimeMillis()
             val endMillis = now + durationSeconds * 1000L
@@ -390,12 +610,15 @@ class SessionMonitorCoordinator(
                         val matchedApp = monitoredAppsMap[settings.activeSessionPackage]
                         if (matchedApp != null) {
                             synchronized(stateLock) {
-                                if (continuousElapsedSeconds == 0 && trackedAppPackage == null) {
-                                    sessionOwnerPackage = matchedApp.packageName
-                                    sessionOwnerName = settings.activeSessionAppName.ifBlank { matchedApp.appName }
-                                    continuousElapsedSeconds = settings.activeSessionElapsedSeconds
-                                    sessionOwnerElapsedSeconds = settings.activeSessionElapsedSeconds
-                                    lastPersistedElapsedSeconds = settings.activeSessionElapsedSeconds
+                                val saved = settings.activeSessionElapsedSeconds
+                                val mergedElapsed = saved + continuousElapsedSeconds
+                                if (continuousElapsedSeconds < saved) {
+                                    sessionOwnerPackage = sessionOwnerPackage ?: matchedApp.packageName
+                                    sessionOwnerName = sessionOwnerName
+                                        ?: settings.activeSessionAppName.ifBlank { matchedApp.appName }
+                                    continuousElapsedSeconds = mergedElapsed
+                                    sessionOwnerElapsedSeconds = saved + sessionOwnerElapsedSeconds
+                                    lastPersistedElapsedSeconds = saved
                                     lastPersistedAtMillis = settings.activeSessionUpdatedAtMillis
                                 }
                             }
@@ -428,6 +651,16 @@ class SessionMonitorCoordinator(
                     return@collect
                 }
 
+                if (dailyLimitLockActive) {
+                    val lockedPkg = dailyLimitLockPackage
+                    val lockedApp = lockedPkg?.let { monitoredAppsMap[it] }
+                    val effectiveOpens = lockedApp?.let { wellnessRepository.effectiveDailyOpenCount(it) } ?: 0
+                    if (isDailyLimitLockExpired(dailyLimitLockDate, wellnessRepository.todayDateString(), settings.maxDailyOpens, effectiveOpens)) {
+                        clearDailyLimitStateOnly()
+                    }
+                }
+
+                syncGrayscaleState(now)
                 wakeTicker()
                 publishSnapshot()
             }
@@ -556,6 +789,8 @@ class SessionMonitorCoordinator(
                 settings = settings
             )
             publishSnapshot()
+        } else if (grayscaleController.isGrayscaleActive()) {
+            syncGrayscaleState(now)
         }
     }
 
@@ -566,8 +801,9 @@ class SessionMonitorCoordinator(
         now: Long,
         settings: WellnessSettings
     ) {
-        if (gapSeconds <= 0) return
-        val cappedGap = gapSeconds.coerceIn(1, settings.sessionLimitMinutes * 60)
+        if (!isScreenInteractive || trackedAppPackage != pkg) return
+        val cappedGap = capRecoveredGapSeconds(gapSeconds, settings.sessionLimitMinutes)
+        if (cappedGap <= 0) return
         scope.launch {
             advanceSessionAndCheckLimit(
                 activePkg = pkg,
@@ -586,10 +822,15 @@ class SessionMonitorCoordinator(
         stepSeconds: Int,
         now: Long,
         settings: WellnessSettings
-    ) {
+    ) = advanceMutex.withLock {
+        val latestSettings = currentSettings
+        if (!latestSettings.isMonitoringEnabled || !isScreenInteractive) return@withLock
+        if (latestSettings.breakEndTimestampMillis > now) return@withLock
+        if (trackedAppPackage != activePkg) return@withLock
+
         val newElapsed: Int
         val appElapsed: Int
-        val limitSeconds = settings.sessionLimitMinutes * 60
+        val limitSeconds = latestSettings.sessionLimitMinutes * 60
         var shouldPersistPeriodic = false
 
         synchronized(stateLock) {
@@ -597,7 +838,8 @@ class SessionMonitorCoordinator(
             sessionOwnerElapsedSeconds += stepSeconds
             newElapsed = continuousElapsedSeconds
             appElapsed = sessionOwnerElapsedSeconds
-            if (newElapsed < limitSeconds && (newElapsed - lastPersistedElapsedSeconds) >= 5) {
+            val persistInterval = if ((limitSeconds - newElapsed) <= 60) 1 else 5
+            if (newElapsed < limitSeconds && (newElapsed - lastPersistedElapsedSeconds) >= persistInterval) {
                 lastPersistedElapsedSeconds = newElapsed
                 lastPersistedAtMillis = now
                 shouldPersistPeriodic = true
@@ -649,7 +891,7 @@ class SessionMonitorCoordinator(
             wellnessRepository.recordBreak(
                 packageName = activePkg,
                 appName = activeName,
-                usageDurationSeconds = newElapsed,
+                usageDurationSeconds = appElapsed.coerceAtLeast(1),
                 breakDurationSeconds = breakSec
             )
             notificationHelper.sendBreakReminderNotification(
@@ -662,6 +904,7 @@ class SessionMonitorCoordinator(
             lastLockEnforcedPackage = activePkg
             lastLockEnforcedElapsedMs = SystemClock.elapsedRealtime()
             currentForegroundPackage = null
+            grayscaleController.setGrayscaleActive(false)
             serviceBridge?.onBreakLockTriggered(activePkg)
             val livePkg = lastObservedRawPackage
             val stillInTargetOrUnknown = livePkg == null || livePkg == activePkg || livePkg == context.packageName
@@ -716,6 +959,7 @@ class SessionMonitorCoordinator(
         lastLockEnforcedPackage = lockedPackage
         lastLockEnforcedElapsedMs = SystemClock.elapsedRealtime()
         currentForegroundPackage = null
+        grayscaleController.setGrayscaleActive(false)
         serviceBridge?.onBreakLockTriggered(lockedPackage)
 
         val settings = currentSettings
@@ -745,6 +989,8 @@ class SessionMonitorCoordinator(
     private fun isUnselectedAppNowForeground(targetLockedPackage: String?): Boolean {
         val currentPkg = lastObservedRawPackage ?: return false
         if (currentPkg == targetLockedPackage || currentPkg == context.packageName) return false
+        val isWebBreakActive = currentSettings.webBreakEndTimestampMillis > System.currentTimeMillis()
+        if (isWebBreakActive && isBrowserPackage(currentPkg)) return false
         if (monitoredAppsMap.containsKey(currentPkg)) return false
         return true
     }
@@ -804,10 +1050,13 @@ class SessionMonitorCoordinator(
         lastLockEnforcedPackage = lockedPackage
         lastLockEnforcedElapsedMs = SystemClock.elapsedRealtime()
         currentForegroundPackage = null
+        grayscaleController.setGrayscaleActive(false)
         serviceBridge?.onBreakLockTriggered(lockedPackage)
 
         dailyLimitLockActive = true
         dailyLimitLockAppName = appName
+        dailyLimitLockPackage = lockedPackage
+        dailyLimitLockDate = wellnessRepository.todayDateString()
         dailyLimitUsedCount = usedOpens
         dailyLimitMaxCount = maxOpens
         publishSnapshot()
@@ -879,6 +1128,7 @@ class SessionMonitorCoordinator(
     }
 
     private fun resetTrackingState() {
+        grayscaleController.setGrayscaleActive(false)
         flushPendingUsageSession(wasBlocked = false, keepContinuousTimer = false)
         synchronized(stateLock) {
             trackedAppPackage = null
@@ -894,6 +1144,23 @@ class SessionMonitorCoordinator(
         }
         notificationHelper.clearLiveTimerNotification()
         publishSnapshot()
+    }
+
+    private fun syncGrayscaleState(nowMillis: Long = System.currentTimeMillis()) {
+        val settings = currentSettings
+        val activePkg = trackedAppPackage
+        val monitoredPkg = if (activePkg != null && monitoredAppsMap.containsKey(activePkg)) activePkg else null
+        val isPayment = isProtectedPaymentApp(activePkg) || isProtectedPaymentApp(lastObservedRawPackage)
+        val shouldBeGray = shouldEnableGrayscale(
+            featureEnabled = settings.grayscaleSelectedAppsEnabled,
+            isMonitoringEnabled = settings.isMonitoringEnabled,
+            isScreenInteractive = isScreenInteractive,
+            isAppBreakActive = settings.breakEndTimestampMillis > nowMillis,
+            isDailyLimitLocked = dailyLimitLockActive,
+            activeMonitoredPackage = monitoredPkg,
+            isPaymentApp = isPayment
+        )
+        grayscaleController.setGrayscaleActive(shouldBeGray)
     }
 
     private fun publishSnapshot() {

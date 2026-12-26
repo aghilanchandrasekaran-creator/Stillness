@@ -67,7 +67,13 @@ data class WellnessUiState(
     val isWebBreakActive: Boolean = false
 ) {
     val isSettingsLocked: Boolean
-        get() = liveState.isOnBreak || isWebBreakActive
+        get() {
+            val now = System.currentTimeMillis()
+            return liveState.isOnBreak ||
+                isWebBreakActive ||
+                settings.breakEndTimestampMillis > now ||
+                settings.webBreakEndTimestampMillis > now
+        }
 }
 
 @Immutable
@@ -76,12 +82,14 @@ data class WebUiState(
     val isVpnConsentGranted: Boolean = false,
     val webSessionLimitMinutes: Int = 15,
     val webBreakDurationMinutes: Int = 5,
+    val webBreakEndTimestampMillis: Long = 0L,
     val reminderMessage: String = WellnessSettings.DEFAULT_REMINDER_MESSAGE,
     val webLiveState: WebLiveState = WebLiveState(),
-    val webRules: List<WebRuleEntity> = emptyList()
+    val webRules: List<WebRuleEntity> = emptyList(),
+    val todayDateKey: String = ""
 ) {
     val isWebSettingsLocked: Boolean
-        get() = webLiveState.isOnWebBreak
+        get() = webLiveState.isOnWebBreak || webBreakEndTimestampMillis > System.currentTimeMillis()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -225,15 +233,18 @@ class WellnessViewModel(
             isVpnConsentGranted = vpnGranted,
             webSessionLimitMinutes = settings.webSessionLimitMinutes,
             webBreakDurationMinutes = settings.webBreakDurationMinutes,
+            webBreakEndTimestampMillis = settings.webBreakEndTimestampMillis,
             reminderMessage = settings.reminderMessage,
             webLiveState = live,
-            webRules = rules
+            webRules = rules,
+            todayDateKey = wellnessRepository.todayDateString()
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = WebUiState(
-            isVpnConsentGranted = WebGuardVpnService.isVpnConsentGranted(application)
+            isVpnConsentGranted = WebGuardVpnService.isVpnConsentGranted(application),
+            todayDateKey = wellnessRepository.todayDateString()
         )
     )
 
@@ -260,11 +271,22 @@ class WellnessViewModel(
     }
 
     fun refreshPermissions() {
-        permissionStatusFlow.value = PermissionChecker.checkAll(getApplication())
+        val status = PermissionChecker.checkAll(getApplication())
+        permissionStatusFlow.value = status
         vpnConsentGrantedFlow.value = WebGuardVpnService.isVpnConsentGranted(getApplication())
         analyticsRefreshFlow.value += 1L
         viewModelScope.launch {
             val saved = settingsRepository.settingsFlow.first()
+            if (!status.writeSecureSettingsGranted && saved.grayscaleSelectedAppsEnabled) {
+                settingsRepository.setGrayscaleSelectedAppsEnabled(false)
+            }
+            // If permission just returned while an orphaned grayscale restore is pending, restore safely
+            if (status.writeSecureSettingsGranted) {
+                val app = getApplication<StillnessApplication>()
+                if (app.grayscaleController.isRestorePending() && !saved.grayscaleSelectedAppsEnabled) {
+                    app.grayscaleController.restoreIfApplied()
+                }
+            }
             FocusMonitorService.syncState(
                 getApplication(),
                 saved.isMonitoringEnabled,
@@ -318,13 +340,13 @@ class WellnessViewModel(
     fun removeDeviceAdminWithAuth(activity: FragmentActivity, onResult: (Boolean, String) -> Unit) {
         val state = uiState.value
         if (state.liveState.isOnBreak || state.liveState.isDailyOpenLimitLocked || state.isWebBreakActive) {
-            onResult(false, "Anti-uninstall guard cannot be deactivated during an active break.")
+            onResult(false, "Device Admin cannot be deactivated from Stillness during an active break.")
             return
         }
         EmergencyAuthHelper.authenticate(
             activity = activity,
-            title = "Deactivate Anti-Uninstall Guard",
-            subtitle = "Verify fingerprint or device PIN to remove device admin protection",
+            title = "Deactivate Device Admin",
+            subtitle = "Verify fingerprint or device PIN to remove the extra confirmation step",
             onSuccess = {
                 val removed = DeviceAdminManager.removeDeviceAdmin(activity)
                 refreshPermissions()
@@ -340,9 +362,35 @@ class WellnessViewModel(
         )
     }
 
+    private suspend fun isAnyBreakActiveNow(): Boolean {
+        val now = System.currentTimeMillis()
+        val settings = settingsRepository.settingsFlow.first()
+        return coordinator.liveState.value.isOnBreak ||
+            webCoordinator.webLiveState.value.isOnWebBreak ||
+            settings.breakEndTimestampMillis > now ||
+            settings.webBreakEndTimestampMillis > now
+    }
+
+    private suspend fun isWebBreakActiveNow(): Boolean {
+        val now = System.currentTimeMillis()
+        val settings = settingsRepository.settingsFlow.first()
+        return webCoordinator.webLiveState.value.isOnWebBreak ||
+            settings.webBreakEndTimestampMillis > now
+    }
+
+    private suspend fun isAppDailyOpenLimitReachedNow(packageName: String): Boolean {
+        val settings = settingsRepository.settingsFlow.first()
+        if (settings.maxDailyOpens <= 0) return false
+        val monitored = wellnessRepository.observeEnabledApps().first()
+            .firstOrNull { it.packageName == packageName && it.isEnabled }
+            ?: return false
+        return wellnessRepository.effectiveDailyOpenCount(monitored) >= settings.maxDailyOpens
+    }
+
     fun setWebGuardEnabled(enabled: Boolean) {
         if (!enabled && webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
+            if (!enabled && isWebBreakActiveNow()) return@launch
             vpnConsentGrantedFlow.value = WebGuardVpnService.isVpnConsentGranted(getApplication())
             settingsRepository.setWebGuardEnabled(enabled)
             WebGuardVpnService.syncState(getApplication(), enabled)
@@ -356,20 +404,31 @@ class WellnessViewModel(
         }
     }
 
-    fun addWebRule(rawUrlOrDomain: String, mode: WebBlockMode): Boolean {
-        val parsed = WebRuleParser.parse(rawUrlOrDomain) ?: return false
+    fun addWebRule(
+        rawUrlOrDomain: String,
+        mode: WebBlockMode,
+        onResult: (Boolean) -> Unit
+    ) {
+        val parsed = WebRuleParser.parse(rawUrlOrDomain)
+        if (parsed == null) {
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
-            wellnessRepository.addOrUpdateWebRule(parsed, mode)
-            if (webUiState.value.isWebGuardEnabled && WebGuardVpnService.isVpnConsentGranted(getApplication())) {
+            val saved = runCatching {
+                wellnessRepository.addOrUpdateWebRule(parsed, mode)
+            }.isSuccess
+            if (saved && webUiState.value.isWebGuardEnabled && WebGuardVpnService.isVpnConsentGranted(getApplication())) {
                 WebGuardVpnService.refreshTunnel(getApplication())
             }
+            onResult(saved)
         }
-        return true
     }
 
     fun toggleWebRuleEnabled(domain: String, enabled: Boolean) {
         if (!enabled && webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
+            if (!enabled && isWebBreakActiveNow()) return@launch
             wellnessRepository.setWebRuleEnabled(domain, enabled)
             if (webUiState.value.isWebGuardEnabled && WebGuardVpnService.isVpnConsentGranted(getApplication())) {
                 WebGuardVpnService.refreshTunnel(getApplication())
@@ -380,6 +439,7 @@ class WellnessViewModel(
     fun updateWebRuleMode(domain: String, mode: WebBlockMode) {
         if (webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
+            if (isWebBreakActiveNow()) return@launch
             wellnessRepository.setWebRuleMode(domain, mode)
             if (webUiState.value.isWebGuardEnabled && WebGuardVpnService.isVpnConsentGranted(getApplication())) {
                 WebGuardVpnService.refreshTunnel(getApplication())
@@ -390,6 +450,7 @@ class WellnessViewModel(
     fun deleteWebRule(domain: String) {
         if (webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
+            if (isWebBreakActiveNow()) return@launch
             wellnessRepository.deleteWebRule(domain)
         }
     }
@@ -397,6 +458,7 @@ class WellnessViewModel(
     fun updateWebSessionLimit(minutes: Int) {
         if (webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
+            if (isWebBreakActiveNow()) return@launch
             settingsRepository.setWebSessionLimitMinutes(minutes)
         }
     }
@@ -404,16 +466,13 @@ class WellnessViewModel(
     fun updateWebBreakDuration(minutes: Int) {
         if (webUiState.value.isWebSettingsLocked) return
         viewModelScope.launch {
+            if (isWebBreakActiveNow()) return@launch
             settingsRepository.setWebBreakDurationMinutes(minutes)
         }
     }
 
     fun startManualWebSession(rule: WebRuleEntity) {
         webCoordinator.startManualWebSession(rule)
-    }
-
-    fun stopActiveWebSession() {
-        webCoordinator.stopActiveWebSession()
     }
 
     fun refreshAnalytics() {
@@ -425,12 +484,21 @@ class WellnessViewModel(
             if (installedAppsFlow.value.isEmpty()) {
                 isLoadingAppsFlow.value = true
             }
-            val enabled = uiState.value.monitoredApps.map { it.packageName }.toSet()
+            val enabled = wellnessRepository.observeEnabledApps().first()
+                .filter { it.isEnabled }
+                .map { it.packageName }
+                .toSet()
             val updated = wellnessRepository.loadLaunchableApps(enabled)
             val current = installedAppsFlow.value
-            val packageListChanged = current.size != updated.size ||
-                current.indices.any { idx -> current[idx].packageName != updated[idx].packageName }
-            if (packageListChanged || current.isEmpty()) {
+            val listChanged = current.size != updated.size ||
+                current.indices.any { idx ->
+                    val a = current[idx]
+                    val b = updated[idx]
+                    a.packageName != b.packageName ||
+                        a.appName != b.appName ||
+                        (a.iconBitmap == null) != (b.iconBitmap == null)
+                }
+            if (listChanged || current.isEmpty()) {
                 installedAppsFlow.value = updated
             }
             isLoadingAppsFlow.value = false
@@ -446,14 +514,20 @@ class WellnessViewModel(
     }
 
     fun toggleAppMonitored(app: InstalledAppInfo) {
-        val currentlyEnabled = uiState.value.monitoredApps.any {
+        val cachedEnabled = uiState.value.monitoredApps.any {
             it.packageName == app.packageName && it.isEnabled
         }
-        // Prevent removing a monitored app while a strict break lock is active
-        if (currentlyEnabled && uiState.value.isSettingsLocked) {
+        // Prevent removing a monitored app while a break cooldown or its daily limit lock is active
+        if (cachedEnabled && uiState.value.isSettingsLocked) {
             return
         }
         viewModelScope.launch {
+            val currentlyEnabled = wellnessRepository.observeEnabledApps().first().any {
+                it.packageName == app.packageName && it.isEnabled
+            }
+            if (currentlyEnabled && (isAnyBreakActiveNow() || isAppDailyOpenLimitReachedNow(app.packageName))) {
+                return@launch
+            }
             wellnessRepository.setAppMonitored(
                 packageName = app.packageName,
                 appName = app.appName,
@@ -473,6 +547,7 @@ class WellnessViewModel(
     fun setMonitoringEnabled(enabled: Boolean) {
         if (!enabled && uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (!enabled && isAnyBreakActiveNow()) return@launch
             val strictKeepAlive = settingsRepository.settingsFlow.first().strictKeepAliveEnabled
             settingsRepository.setMonitoringEnabled(enabled)
             FocusMonitorService.syncState(getApplication(), enabled, strictKeepAlive)
@@ -482,6 +557,7 @@ class WellnessViewModel(
     fun toggleStrictKeepAlive(enabled: Boolean) {
         if (!enabled && uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (!enabled && isAnyBreakActiveNow()) return@launch
             settingsRepository.setStrictKeepAliveEnabled(enabled)
             val isMonitoring = settingsRepository.settingsFlow.first().isMonitoringEnabled
             FocusMonitorService.syncState(getApplication(), isMonitoring, enabled)
@@ -509,6 +585,7 @@ class WellnessViewModel(
     fun updateSessionLimit(minutes: Int) {
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
             settingsRepository.setSessionLimitMinutes(minutes)
         }
     }
@@ -516,6 +593,7 @@ class WellnessViewModel(
     fun updateBreakDuration(minutes: Int) {
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
             settingsRepository.setBreakDurationMinutes(minutes)
         }
     }
@@ -523,6 +601,7 @@ class WellnessViewModel(
     fun updateGraceReset(seconds: Int) {
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
             settingsRepository.setGraceResetSeconds(seconds)
         }
     }
@@ -530,6 +609,7 @@ class WellnessViewModel(
     fun updateMaxDailyOpens(maxOpens: Int) {
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
             settingsRepository.setMaxDailyOpens(maxOpens)
         }
     }
@@ -537,6 +617,7 @@ class WellnessViewModel(
     fun resetDailyOpenCounts() {
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
             wellnessRepository.resetDailyOpenCounts()
         }
     }
@@ -544,6 +625,7 @@ class WellnessViewModel(
     fun updateReminderMessage(message: String) {
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
             settingsRepository.setReminderMessage(message)
         }
     }
@@ -551,13 +633,17 @@ class WellnessViewModel(
     fun resetReminderMessageToDefault() {
         if (uiState.value.isSettingsLocked) return
         viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
             settingsRepository.setReminderMessage(WellnessSettings.DEFAULT_REMINDER_MESSAGE)
         }
     }
 
     fun toggleEyeCareTips(enabled: Boolean) {
         if (uiState.value.isSettingsLocked) return
-        viewModelScope.launch { settingsRepository.setShowEyeCareTips(enabled) }
+        viewModelScope.launch {
+            if (isAnyBreakActiveNow()) return@launch
+            settingsRepository.setShowEyeCareTips(enabled)
+        }
     }
 
     fun toggleVibrateOnBreak(enabled: Boolean) {
@@ -572,6 +658,25 @@ class WellnessViewModel(
         viewModelScope.launch { settingsRepository.setShowLiveTimerNotification(enabled) }
     }
 
+    fun toggleGrayscaleSelectedApps(enabled: Boolean) {
+        if (!enabled && uiState.value.isSettingsLocked) return
+        val hasPermission = PermissionChecker.isWriteSecureSettingsGranted(getApplication())
+        if (enabled && !hasPermission) {
+            viewModelScope.launch {
+                settingsRepository.setGrayscaleSelectedAppsEnabled(false)
+            }
+            refreshPermissions()
+            return
+        }
+        viewModelScope.launch {
+            if (!enabled && isAnyBreakActiveNow()) return@launch
+            settingsRepository.setGrayscaleSelectedAppsEnabled(enabled && hasPermission)
+            if (!enabled) {
+                getApplication<StillnessApplication>().grayscaleController.setGrayscaleActive(false)
+            }
+        }
+    }
+
     fun triggerTestBreak() {
         coordinator.triggerTestBreak(durationSeconds = 15)
     }
@@ -579,6 +684,12 @@ class WellnessViewModel(
     fun clearBreakHistory() {
         viewModelScope.launch {
             wellnessRepository.clearBreakHistory()
+        }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            wellnessRepository.clearAllUsageAndBreakHistory()
         }
     }
 

@@ -96,12 +96,7 @@ class WellnessRepository(
     }
 
     suspend fun incrementDailyOpenCount(packageName: String): Int {
-        val today = todayDateString()
-        val existing = monitoredAppDao.getAppByPackage(packageName) ?: return 0
-        val currentCount = if (existing.lastOpenCountDate == today) existing.dailyOpenCount else 0
-        val updatedCount = currentCount + 1
-        monitoredAppDao.updateOpenCount(packageName, updatedCount, today)
-        return updatedCount
+        return monitoredAppDao.incrementDailyOpenCountAtomic(packageName, todayDateString())
     }
 
     suspend fun resetDailyOpenCounts() {
@@ -158,12 +153,7 @@ class WellnessRepository(
     }
 
     suspend fun incrementWebAttempt(domain: String): Int {
-        val today = todayDateString()
-        val existing = webRuleDao.getByDomain(domain) ?: return 0
-        val current = if (existing.lastAttemptDate == today) existing.blockedAttemptsToday else 0
-        val updated = current + 1
-        webRuleDao.updateAttemptCount(domain, updated, today)
-        return updated
+        return webRuleDao.incrementWebAttemptAtomic(domain, todayDateString())
     }
 
     suspend fun recordBreak(
@@ -207,6 +197,11 @@ class WellnessRepository(
     }
 
     suspend fun clearBreakHistory() {
+        breakHistoryDao.clearHistory()
+    }
+
+    suspend fun clearAllUsageAndBreakHistory() {
+        usageSessionDao.clearAll()
         breakHistoryDao.clearHistory()
     }
 
@@ -411,12 +406,14 @@ class WellnessRepository(
             val todayStart = startOfDayMillis(0)
             val events = usm.queryEvents(todayStart, now)
             val event = UsageEvents.Event()
-            val activeStarts = mutableMapOf<String, Long>()
+            val activeStarts = mutableMapOf<Pair<String, String>, Long>()
+            val intervalsByPkg = mutableMapOf<String, MutableList<Pair<Long, Long>>>()
 
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
                 val pkg = event.packageName ?: continue
                 if (!monitoredPackages.contains(pkg)) continue
+                val key = pkg to (event.className ?: "")
 
                 @Suppress("DEPRECATION")
                 val isForeground = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
@@ -426,18 +423,42 @@ class WellnessRepository(
                     event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
 
                 if (isForeground) {
-                    activeStarts[pkg] = event.timeStamp
+                    activeStarts.putIfAbsent(key, event.timeStamp)
                 } else if (isBackground) {
-                    val start = activeStarts.remove(pkg) ?: continue
-                    val durSec = ((event.timeStamp - start) / 1000L).toInt().coerceAtLeast(0)
-                    if (durSec > 0) {
-                        val cal = Calendar.getInstance().apply { timeInMillis = event.timeStamp }
-                        val bucketIdx = (cal.get(Calendar.HOUR_OF_DAY) / 3).coerceIn(0, 7)
-                        osTodayBucketSeconds[bucketIdx] += durSec
+                    val start = activeStarts.remove(key) ?: continue
+                    if (event.timeStamp > start) {
+                        intervalsByPkg.getOrPut(pkg) { mutableListOf() }.add(start to event.timeStamp)
                     }
                 }
             }
+
+            // Merge overlapping activity intervals per package to prevent double counting
+            intervalsByPkg.values.forEach { intervals ->
+                if (intervals.isEmpty()) return@forEach
+                val sorted = intervals.sortedBy { it.first }
+                var curStart = sorted[0].first
+                var curEnd = sorted[0].second
+                for (i in 1 until sorted.size) {
+                    val (s, e) = sorted[i]
+                    if (s <= curEnd) {
+                        if (e > curEnd) curEnd = e
+                    } else {
+                        addIntervalToBuckets(curStart, curEnd, osTodayBucketSeconds)
+                        curStart = s
+                        curEnd = e
+                    }
+                }
+                addIntervalToBuckets(curStart, curEnd, osTodayBucketSeconds)
+            }
         }
+    }
+
+    private fun addIntervalToBuckets(startMs: Long, endMs: Long, buckets: IntArray) {
+        val durSec = ((endMs - startMs) / 1000L).toInt().coerceAtLeast(0)
+        if (durSec <= 0) return
+        val cal = Calendar.getInstance().apply { timeInMillis = endMs }
+        val bucketIdx = (cal.get(Calendar.HOUR_OF_DAY) / 3).coerceIn(0, 7)
+        buckets[bucketIdx] += durSec
     }
 
     private fun startOfDayMillis(dayOffset: Int): Long {

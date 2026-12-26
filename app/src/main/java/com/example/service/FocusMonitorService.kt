@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.StillnessApplication
@@ -39,6 +40,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 class FocusMonitorService : Service(), FocusServiceBridge {
 
     companion object {
+        private const val TAG = "FocusMonitorService"
+        private const val SETTINGS_TIMEOUT_MS = 3_000L
         private const val ACTION_PING_POLL = "com.example.action.PING_FOCUS_POLL"
         private const val POLL_INTERVAL_MS = 1000L
         private const val IDLE_HEARTBEAT_MS = 60_000L
@@ -133,18 +136,24 @@ class FocusMonitorService : Service(), FocusServiceBridge {
                         val fgPkg = fgSnapshot?.first
                         val fgClass = fgSnapshot?.second
                         val coordinator = app?.coordinator
-                        if (coordinator != null && fgPkg != null && Settings.canDrawOverlays(context) &&
+                        val hasOverlay = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+                        if (coordinator != null && fgPkg != null && hasOverlay &&
                             coordinator.shouldTriggerBackgroundOverlayLock(fgPkg, fgClass)
                         ) {
-                            coordinator.onForegroundPackageObserved(fgPkg, className = fgClass)
+                            runCatching { coordinator.onForegroundPackageObserved(fgPkg, className = fgClass) }
+                                .onFailure { error ->
+                                    Log.w(TAG, "Background lock trigger failed: ${error.javaClass.simpleName}")
+                                }
                             // Android 15+ allows FGS start once an overlay window is visible; retry shortly
                             runCatching {
                                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                                    runCatching { ContextCompat.startForegroundService(context, intent) }
+                                    if (PermissionChecker.isUsageStatsGranted(context)) {
+                                        runCatching { ContextCompat.startForegroundService(context, intent) }
+                                    }
                                 }, 250L)
                             }
                         }
-                        app?.notificationHelper?.sendResumeGuardNotification()
+                        runCatching { app?.notificationHelper?.sendResumeGuardNotification() }
                     }
                 }
             } else {
@@ -309,6 +318,7 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
 
         val app = application as StillnessApplication
+        app.grayscaleController.restoreIfApplied()
         app.notificationHelper.clearResumeGuardNotification()
         app.coordinator.attachService(this)
 
@@ -349,18 +359,27 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         }
         serviceScope.launch {
             val app = application as StillnessApplication
-            val settings = runCatching { app.settingsRepository.settingsFlow.first() }.getOrNull()
+            val settings = runCatching {
+                withTimeoutOrNull(SETTINGS_TIMEOUT_MS) {
+                    app.settingsRepository.settingsFlow.first()
+                }
+            }.getOrNull()
             val monitoringEnabled = settings?.isMonitoringEnabled ?: cachedMonitoringEnabled
             val strictKeepAlive = settings?.strictKeepAliveEnabled ?: cachedStrictKeepAliveEnabled
             cachedMonitoringEnabled = monitoringEnabled
             cachedStrictKeepAliveEnabled = strictKeepAlive
             val canMonitor = PermissionChecker.isUsageStatsGranted(this@FocusMonitorService)
             if (!canMonitor || !monitoringEnabled) {
-                cancelWatchdog(this@FocusMonitorService)
-                ServiceCompat.stopForeground(this@FocusMonitorService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                runCatching { cancelWatchdog(this@FocusMonitorService) }
+                runCatching {
+                    ServiceCompat.stopForeground(this@FocusMonitorService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                }
                 stopSelf()
             } else {
-                scheduleWatchdog(this@FocusMonitorService, WATCHDOG_INTERVAL_MS, strictKeepAlive)
+                runCatching { scheduleWatchdog(this@FocusMonitorService, WATCHDOG_INTERVAL_MS, strictKeepAlive) }
+                    .onFailure { error ->
+                        Log.w(TAG, "Watchdog reschedule failed: ${error.javaClass.simpleName}")
+                    }
                 runCatching { pollForegroundPackage() }
             }
         }
@@ -368,9 +387,18 @@ class FocusMonitorService : Service(), FocusServiceBridge {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (cachedMonitoringEnabled && PermissionChecker.isUsageStatsGranted(applicationContext)) {
-            scheduleWatchdog(applicationContext, WATCHDOG_RESTART_DELAY_MS, cachedStrictKeepAliveEnabled)
-            WatchdogScheduler.scheduleImmediateReviveJob(applicationContext)
+        runCatching {
+            (application as? StillnessApplication)?.grayscaleController?.restoreIfApplied()
+        }.onFailure { error ->
+            Log.w(TAG, "Grayscale restore on task removal failed: ${error.javaClass.simpleName}")
+        }
+        runCatching {
+            if (cachedMonitoringEnabled && PermissionChecker.isUsageStatsGranted(applicationContext)) {
+                scheduleWatchdog(applicationContext, WATCHDOG_RESTART_DELAY_MS, cachedStrictKeepAliveEnabled)
+                WatchdogScheduler.scheduleImmediateReviveJob(applicationContext)
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Task removal recovery scheduling failed: ${error.javaClass.simpleName}")
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -384,7 +412,9 @@ class FocusMonitorService : Service(), FocusServiceBridge {
         wakeSignal.close()
         serviceScope.cancel()
         runCatching { unregisterReceiver(screenReceiver) }
-        (application as StillnessApplication).coordinator.detachService()
+        val app = application as StillnessApplication
+        app.grayscaleController.restoreIfApplied()
+        app.coordinator.detachService()
         super.onDestroy()
     }
 
@@ -602,6 +632,6 @@ private fun queryFallbackRecentPackageInfoStatic(
                 bestPkg = pkg
             }
         }
-        if (bestPkg != null) bestPkg!! to bestAt else null
+        bestPkg?.let { it to bestAt }
     }.getOrNull()
 }

@@ -12,10 +12,27 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Room entities and DAOs
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-keepclassmembers class * {
+    @androidx.room.* <methods>;
+}
+
+# Android components registered in AndroidManifest.xml
+-keep public class com.example.StillnessApplication
+-keep public class com.example.MainActivity
+-keep public class com.example.service.BreakLockActivity
+-keep public class * extends android.app.Service
+-keep public class * extends android.app.job.JobService
+-keep public class * extends android.net.VpnService
+-keep public class * extends android.content.BroadcastReceiver
+-keep public class * extends android.app.admin.DeviceAdminReceiver
+
+# Keep Kotlin metadata / coroutines cleanly
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn kotlin.reflect.**

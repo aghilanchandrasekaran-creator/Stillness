@@ -30,7 +30,7 @@ enum class AppAccentPalette(val label: String) {
 data class WellnessSettings(
     val sessionLimitMinutes: Int = 15,
     val breakDurationMinutes: Int = 5,
-    val graceResetSeconds: Int = 30,
+    val graceResetSeconds: Int = 0, // 0 = Never reset (strict pause & resume)
     val maxDailyOpens: Int = 0, // 0 = Unlimited
     val reminderMessage: String = DEFAULT_REMINDER_MESSAGE,
     val showEyeCareTips: Boolean = true,
@@ -53,9 +53,11 @@ data class WellnessSettings(
     val activeSessionAppName: String = "",
     val activeSessionElapsedSeconds: Int = 0,
     val activeSessionUpdatedAtMillis: Long = 0L,
-    val strictKeepAliveEnabled: Boolean = true
+    val strictKeepAliveEnabled: Boolean = true,
+    val grayscaleSelectedAppsEnabled: Boolean = false
 ) {
     companion object {
+        const val MAX_REMINDER_MESSAGE_LENGTH = 240
         const val DEFAULT_REMINDER_MESSAGE =
             "Time to rest your eyes. Step away from the screen, stretch, or look at something 20 feet away for a few minutes."
     }

@@ -52,7 +52,7 @@ class BreakOverlayController(private val context: Context) {
         val requestGen = overlayGeneration.get()
         mainHandler.post {
             if (requestGen != overlayGeneration.get()) return@post
-            if (!Settings.canDrawOverlays(context)) {
+            if (!canDrawOverlaysSafe()) {
                 onOverlayReady?.invoke()
                 return@post
             }
@@ -61,7 +61,9 @@ class BreakOverlayController(private val context: Context) {
             } else {
                 applyStyle(themeMode, accentPalette)
             }
-            bindContent(appName, remainingSeconds, reminderMessage, showEyeCareTips)
+            if (overlayView != null) {
+                runCatching { bindContent(appName, remainingSeconds, reminderMessage, showEyeCareTips) }
+            }
             onOverlayReady?.invoke()
         }
     }
@@ -98,7 +100,7 @@ class BreakOverlayController(private val context: Context) {
         val requestGen = overlayGeneration.get()
         mainHandler.post {
             if (requestGen != overlayGeneration.get()) return@post
-            if (!Settings.canDrawOverlays(context)) {
+            if (!canDrawOverlaysSafe()) {
                 onOverlayReady?.invoke()
                 return@post
             }
@@ -107,15 +109,17 @@ class BreakOverlayController(private val context: Context) {
             } else {
                 applyStyle(themeMode, accentPalette)
             }
-            badgeTextView?.text = "DAILY OPEN LIMIT REACHED"
-            timerTextView?.text = "$usedOpens / $maxOpens"
-            subtitleTextView?.text = "$appName locked for the rest of today"
-            val tipSuffix = if (showEyeCareTips) {
-                "\n\n20-20-20 Rule: Rest your eyes and return tomorrow or update your limit in Settings."
-            } else {
-                ""
+            if (overlayView != null) {
+                badgeTextView?.text = "DAILY OPEN LIMIT REACHED"
+                timerTextView?.text = "$usedOpens / $maxOpens"
+                subtitleTextView?.text = "$appName locked for the rest of today"
+                val tipSuffix = if (showEyeCareTips) {
+                    "\n\n20-20-20 Rule: Rest your eyes and return tomorrow or update your limit in Settings."
+                } else {
+                    ""
+                }
+                messageTextView?.text = "$reminderMessage$tipSuffix"
             }
-            messageTextView?.text = "$reminderMessage$tipSuffix"
             onOverlayReady?.invoke()
         }
     }
@@ -126,15 +130,23 @@ class BreakOverlayController(private val context: Context) {
             overlayView?.let { view ->
                 runCatching { windowManager.removeView(view) }
             }
-            overlayView = null
-            badgeTextView = null
-            timerTextView = null
-            subtitleTextView = null
-            messageTextView = null
-            homeButtonView = null
-            noteTextView = null
-            appliedStyleKey = null
+            clearOverlayReferences()
         }
+    }
+
+    private fun canDrawOverlaysSafe(): Boolean {
+        return runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+    }
+
+    private fun clearOverlayReferences() {
+        overlayView = null
+        badgeTextView = null
+        timerTextView = null
+        subtitleTextView = null
+        messageTextView = null
+        homeButtonView = null
+        noteTextView = null
+        appliedStyleKey = null
     }
 
     private fun resolveIsDark(themeMode: AppThemeMode): Boolean {
@@ -250,7 +262,7 @@ class BreakOverlayController(private val context: Context) {
         runCatching {
             windowManager.addView(root, params)
         }.onFailure {
-            overlayView = null
+            clearOverlayReferences()
         }
     }
 

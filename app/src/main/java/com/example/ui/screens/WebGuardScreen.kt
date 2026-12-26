@@ -22,8 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.WebBlockMode
 import com.example.data.local.WebRuleEntity
 import com.example.ui.WebUiState
+import com.example.ui.components.SettingsStyleCollapsingScaffold
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StillnessThemeTokens
 import kotlin.math.roundToInt
@@ -112,14 +113,13 @@ fun WebGuardScreen(
     state: WebUiState,
     onToggleWebGuard: (Boolean) -> Unit,
     onRequestVpnConsent: () -> Unit,
-    onAddWebRule: (String, WebBlockMode) -> Boolean,
+    onAddWebRule: (String, WebBlockMode, (Boolean) -> Unit) -> Unit,
     onToggleRuleEnabled: (String, Boolean) -> Unit,
     onUpdateRuleMode: (String, WebBlockMode) -> Unit,
     onDeleteRule: (String) -> Unit,
     onUpdateWebSessionLimit: (Int) -> Unit,
     onUpdateWebBreakDuration: (Int) -> Unit,
     onStartManualWebSession: (WebRuleEntity) -> Unit,
-    onStopActiveWebSession: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -134,11 +134,15 @@ fun WebGuardScreen(
     var inputError by remember { mutableStateOf<String?>(null) }
     var showTimersEditor by remember { mutableStateOf(false) }
 
+    val listState = rememberLazyListState()
     val activeRulesCount = remember(state.webRules) {
         state.webRules.count { it.isEnabled }
     }
-    val todayAttemptsCount = remember(state.webRules) {
-        state.webRules.sumOf { it.blockedAttemptsToday }
+    val todayKey = state.todayDateKey
+    val todayAttemptsCount = remember(state.webRules, todayKey) {
+        state.webRules.sumOf { rule ->
+            if (todayKey.isEmpty() || rule.lastAttemptDate == todayKey) rule.blockedAttemptsToday else 0
+        }
     }
 
     Box(
@@ -147,15 +151,41 @@ fun WebGuardScreen(
             .background(tokens.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        SettingsStyleCollapsingScaffold(
+            title = "Web & Link Guard",
+            subtitle = "$activeRulesCount active rules • $todayAttemptsCount blocked today",
+            listState = listState,
+            horizontalPadding = 20.dp,
+            verticalSpacing = 16.dp,
+            bottomPadding = 24.dp,
+            compactTrailing = {
+                val pillActive = state.isWebGuardEnabled && live.isVpnRunning
+                Surface(
+                    shape = CircleShape,
+                    color = if (live.isOnWebBreak) tokens.alertContainer else if (pillActive) tokens.primaryContainer else tokens.surfaceElevated,
+                    border = BorderStroke(1.dp, tokens.border)
+                ) {
+                    Text(
+                        text = when {
+                            live.isOnWebBreak -> "LOCKED"
+                            pillActive -> "ACTIVE"
+                            state.isWebGuardEnabled -> "SETUP"
+                            else -> "PAUSED"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (live.isOnWebBreak) tokens.alert else if (pillActive) tokens.primary else tokens.textSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            },
             modifier = Modifier
                 .widthIn(max = 640.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxSize()
         ) {
             // 1. Header & Web Shield Master Card
-            item(key = "web_header_card") {
+            item(key = "web_header_card", contentType = "web_status") {
                 WebShieldStatusCard(
                     state = state,
                     activeRulesCount = activeRulesCount,
@@ -168,7 +198,6 @@ fun WebGuardScreen(
                         }
                     },
                     onRequestVpnConsent = onRequestVpnConsent,
-                    onStopSession = onStopActiveWebSession,
                     onOpenNetworkSettings = onOpenNetworkSettings
                 )
             }
@@ -199,7 +228,7 @@ fun WebGuardScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Paste a full URL or domain to block it outright or allow timed sessions with breaks.",
+                            text = "DNS filtering blocks or times the whole domain; URL paths (like /shorts or /reels) are not supported.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = tokens.textSecondary
                         )
@@ -213,7 +242,7 @@ fun WebGuardScreen(
                             },
                             placeholder = {
                                 Text(
-                                    text = "https://youtube.com/shorts or x.com",
+                                    text = "youtube.com or x.com",
                                     color = tokens.textDim
                                 )
                             },
@@ -255,19 +284,20 @@ fun WebGuardScreen(
                             keyboardActions = KeyboardActions(
                                 onDone = {
                                     focusManager.clearFocus()
-                                    val added = onAddWebRule(linkInput, selectedNewMode)
-                                    if (added) {
-                                        linkInput = ""
-                                        inputError = null
-                                        if (!state.isWebGuardEnabled) {
-                                            if (!state.isVpnConsentGranted) {
-                                                onRequestVpnConsent()
-                                            } else {
-                                                onToggleWebGuard(true)
+                                    onAddWebRule(linkInput, selectedNewMode) { added ->
+                                        if (added) {
+                                            linkInput = ""
+                                            inputError = null
+                                            if (!state.isWebGuardEnabled) {
+                                                if (!state.isVpnConsentGranted) {
+                                                    onRequestVpnConsent()
+                                                } else {
+                                                    onToggleWebGuard(true)
+                                                }
                                             }
+                                        } else {
+                                            inputError = "Enter a valid website domain (e.g. reddit.com)"
                                         }
-                                    } else {
-                                        inputError = "Enter a valid website domain or URL (e.g. reddit.com)"
                                     }
                                 }
                             ),
@@ -319,19 +349,20 @@ fun WebGuardScreen(
                         Button(
                             onClick = {
                                 focusManager.clearFocus()
-                                val added = onAddWebRule(linkInput, selectedNewMode)
-                                if (added) {
-                                    linkInput = ""
-                                    inputError = null
-                                    if (!state.isWebGuardEnabled) {
-                                        if (!state.isVpnConsentGranted) {
-                                            onRequestVpnConsent()
-                                        } else {
-                                            onToggleWebGuard(true)
+                                onAddWebRule(linkInput, selectedNewMode) { added ->
+                                    if (added) {
+                                        linkInput = ""
+                                        inputError = null
+                                        if (!state.isWebGuardEnabled) {
+                                            if (!state.isVpnConsentGranted) {
+                                                onRequestVpnConsent()
+                                            } else {
+                                                onToggleWebGuard(true)
+                                            }
                                         }
+                                    } else {
+                                        inputError = "Enter a valid website domain (e.g. reddit.com)"
                                     }
-                                } else {
-                                    inputError = "Enter a valid website domain or URL (e.g. reddit.com)"
                                 }
                             },
                             enabled = linkInput.isNotBlank(),
@@ -363,13 +394,21 @@ fun WebGuardScreen(
                                 val alreadyAdded = state.webRules.any { it.domain == domain }
                                 FilterChip(
                                     selected = alreadyAdded,
+                                    enabled = !(alreadyAdded && locked),
                                     onClick = {
-                                        val added = onAddWebRule(domain, selectedNewMode)
-                                        if (added && !state.isWebGuardEnabled) {
-                                            if (!state.isVpnConsentGranted) {
-                                                onRequestVpnConsent()
-                                            } else {
-                                                onToggleWebGuard(true)
+                                        if (alreadyAdded) {
+                                            if (!locked) {
+                                                onDeleteRule(domain)
+                                            }
+                                        } else {
+                                            onAddWebRule(domain, selectedNewMode) { added ->
+                                                if (added && !state.isWebGuardEnabled) {
+                                                    if (!state.isVpnConsentGranted) {
+                                                        onRequestVpnConsent()
+                                                    } else {
+                                                        onToggleWebGuard(true)
+                                                    }
+                                                }
                                             }
                                         }
                                     },
@@ -388,7 +427,7 @@ fun WebGuardScreen(
                                         labelColor = tokens.textSecondary
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
+                                        enabled = !(alreadyAdded && locked),
                                         selected = alreadyAdded,
                                         borderColor = tokens.border,
                                         selectedBorderColor = tokens.primary
@@ -469,23 +508,30 @@ fun WebGuardScreen(
                     key = { it.domain },
                     contentType = { "web_rule" }
                 ) { rule ->
-                    WebRuleRowCard(
-                        rule = rule,
-                        isCurrentlyActiveTimed = live.activeDomain == rule.domain,
-                        isOnWebBreak = live.isOnWebBreak,
-                        locked = locked,
-                        onToggleEnabled = { onToggleRuleEnabled(rule.domain, it) },
-                        onCycleMode = {
-                            val next = if (rule.modeEnum == WebBlockMode.ALWAYS_BLOCK) {
-                                WebBlockMode.TIMED_ACCESS
+                    Box(modifier = Modifier.animateItem()) {
+                        WebRuleRowCard(
+                            rule = rule,
+                            attemptsToday = if (todayKey.isEmpty() || rule.lastAttemptDate == todayKey) {
+                                rule.blockedAttemptsToday
                             } else {
-                                WebBlockMode.ALWAYS_BLOCK
-                            }
-                            onUpdateRuleMode(rule.domain, next)
-                        },
-                        onStartTimedSession = { onStartManualWebSession(rule) },
-                        onDelete = { onDeleteRule(rule.domain) }
-                    )
+                                0
+                            },
+                            isCurrentlyActiveTimed = live.activeDomain == rule.domain,
+                            isOnWebBreak = live.isOnWebBreak,
+                            locked = locked,
+                            onToggleEnabled = { onToggleRuleEnabled(rule.domain, it) },
+                            onCycleMode = {
+                                val next = if (rule.modeEnum == WebBlockMode.ALWAYS_BLOCK) {
+                                    WebBlockMode.TIMED_ACCESS
+                                } else {
+                                    WebBlockMode.ALWAYS_BLOCK
+                                }
+                                onUpdateRuleMode(rule.domain, next)
+                            },
+                            onStartTimedSession = { onStartManualWebSession(rule) },
+                            onDelete = { onDeleteRule(rule.domain) }
+                        )
+                    }
                 }
             }
 
@@ -545,7 +591,7 @@ fun WebGuardScreen(
                 }
             }
 
-            item(key = "web_bottom_spacer") { Spacer(modifier = Modifier.height(12.dp)) }
+            item(key = "web_bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 }
@@ -557,7 +603,6 @@ private fun WebShieldStatusCard(
     todayAttemptsCount: Int,
     onToggleWebGuard: (Boolean) -> Unit,
     onRequestVpnConsent: () -> Unit,
-    onStopSession: () -> Unit,
     onOpenNetworkSettings: () -> Unit
 ) {
     val tokens = StillnessThemeTokens.colors
@@ -789,12 +834,11 @@ private fun WebShieldStatusCard(
                                 style = MaterialTheme.typography.displaySmall,
                                 color = tokens.textPrimary
                             )
-                            TextButton(
-                                onClick = onStopSession,
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Text("Reset Session Timer", color = tokens.textSecondary)
-                            }
+                            Text(
+                                text = "Whole-domain timer runs while active",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary
+                            )
                         }
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(54.dp)) {
                             CircularProgressIndicator(
@@ -1064,6 +1108,7 @@ private fun WebTimersCard(
 @Composable
 private fun WebRuleRowCard(
     rule: WebRuleEntity,
+    attemptsToday: Int,
     isCurrentlyActiveTimed: Boolean,
     isOnWebBreak: Boolean,
     locked: Boolean,
@@ -1112,21 +1157,12 @@ private fun WebRuleRowCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = rule.displayUrl,
+                        text = rule.domain,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                         color = tokens.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (rule.pathFilter.isNotEmpty()) {
-                        Text(
-                            text = "Shields all of ${rule.domain} via DNS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textDim,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
                 Switch(
                     checked = rule.isEnabled,
@@ -1196,7 +1232,7 @@ private fun WebRuleRowCard(
                     }
                 } else {
                     Text(
-                        text = "${rule.blockedAttemptsToday} today",
+                        text = "$attemptsToday today",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textDim
                     )

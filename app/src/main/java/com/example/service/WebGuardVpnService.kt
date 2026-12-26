@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.OsConstants
+import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.StillnessApplication
@@ -31,6 +32,7 @@ import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.util.concurrent.Semaphore
 
 /**
  * Local on-device DNS-only VpnService that filters blocked/timed website domains
@@ -40,6 +42,7 @@ import java.net.InetAddress
 class WebGuardVpnService : VpnService() {
 
     companion object {
+        private const val TAG = "WebGuardVpnService"
         private const val ACTION_STOP = "com.example.action.STOP_WEB_VPN"
         private const val ACTION_REFRESH = "com.example.action.REFRESH_WEB_VPN"
         private const val TUN_IPV4_ADDRESS = "10.111.222.1"
@@ -49,6 +52,7 @@ class WebGuardVpnService : VpnService() {
         private const val TIMED_DOMAIN_MAX_TTL_SECONDS = 15
         private const val UPSTREAM_TIMEOUT_MS = 1200
         private const val DNS_CACHE_TTL_MS = 5_000L
+        private const val MAX_CONCURRENT_PACKET_TASKS = 64
 
         internal val DOH_CANARY_AND_BOOTSTRAP_DOMAINS = setOf(
             "use-application-dns.net",
@@ -166,7 +170,7 @@ class WebGuardVpnService : VpnService() {
             private set
 
         fun isVpnConsentGranted(context: Context): Boolean {
-            return prepare(context) == null
+            return runCatching { prepare(context) == null }.getOrDefault(false)
         }
 
         fun syncState(context: Context, isWebGuardEnabled: Boolean) {
@@ -199,6 +203,7 @@ class WebGuardVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private val tunWriteLock = Any()
     private val tunnelLifecycleLock = Any()
+    private val packetDispatchPermits = Semaphore(MAX_CONCURRENT_PACKET_TASKS)
 
     @Volatile
     private var currentTunnelHasIpv6: Boolean = false
@@ -217,7 +222,15 @@ class WebGuardVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             teardownTunnel()
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!isVpnConsentGranted(this)) {
+            Log.w(TAG, "VPN consent not granted; aborting tunnel startup.")
+            teardownTunnel()
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -228,6 +241,11 @@ class WebGuardVpnService : VpnService() {
         }
         val forceRefresh = intent?.action == ACTION_REFRESH
         synchronized(tunnelLifecycleLock) {
+            if (!isVpnConsentGranted(this)) {
+                teardownTunnelInternal()
+                stopSelf()
+                return START_NOT_STICKY
+            }
             if (forceRefresh || vpnInterface == null || tunnelJob?.isActive != true || !isTunnelLoopAlive) {
                 teardownTunnelInternal()
                 establishAndRunTunnel()
@@ -240,12 +258,13 @@ class WebGuardVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        Log.w(TAG, "VPN permission revoked; shutting down tunnel.")
         val app = application as StillnessApplication
         serviceScope.launch {
             runCatching { app.settingsRepository.setWebGuardEnabled(false) }
         }
         teardownTunnel()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stopSelf()
         super.onRevoke()
     }
@@ -277,6 +296,16 @@ class WebGuardVpnService : VpnService() {
     }
 
     private fun establishAndRunTunnel() {
+        val app = application as StillnessApplication
+        if (!isVpnConsentGranted(this)) {
+            Log.w(TAG, "Skipping tunnel establishment: VPN consent unavailable.")
+            isRunning = false
+            isTunnelLoopAlive = false
+            app.webCoordinator.setVpnRunning(false)
+            stopSelf()
+            return
+        }
+
         val wantIpv6 = hasUnderlyingIpv6Connectivity()
         val dynamicPublicDns = discoverUnderlyingPublicDnsAddresses()
         routedUnderlyingPublicDns = dynamicPublicDns.mapNotNull { it.hostAddress }.toSet()
@@ -284,14 +313,17 @@ class WebGuardVpnService : VpnService() {
         cachedUpstreamAtMs = 0L
 
         var enableIpv6 = wantIpv6
-        var pfd = runCatching { buildTunnelBuilder(enableIpv6, dynamicPublicDns).establish() }.getOrNull()
-        if (pfd == null && enableIpv6) {
+        var pfd = runCatching { buildTunnelBuilder(enableIpv6, dynamicPublicDns).establish() }
+            .onFailure { Log.w(TAG, "Initial tunnel establish failed: ${it.javaClass.simpleName}") }
+            .getOrNull()
+        if (pfd == null && enableIpv6 && isVpnConsentGranted(this)) {
             enableIpv6 = false
-            pfd = runCatching { buildTunnelBuilder(false, dynamicPublicDns).establish() }.getOrNull()
+            pfd = runCatching { buildTunnelBuilder(false, dynamicPublicDns).establish() }
+                .onFailure { Log.w(TAG, "IPv4 fallback tunnel establish failed: ${it.javaClass.simpleName}") }
+                .getOrNull()
         }
         currentTunnelHasIpv6 = enableIpv6
 
-        val app = application as StillnessApplication
         if (pfd == null) {
             isRunning = false
             isTunnelLoopAlive = false
@@ -311,7 +343,7 @@ class WebGuardVpnService : VpnService() {
         tunnelJob = serviceScope.launch {
             val input = FileInputStream(pfd.fileDescriptor)
             val output = FileOutputStream(pfd.fileDescriptor)
-            val buffer = ByteArray(4096)
+            val buffer = ByteArray(DnsPacketCodec.MAX_TUN_PACKET_BYTES)
 
             try {
                 while (isRunning) {
@@ -325,20 +357,32 @@ class WebGuardVpnService : VpnService() {
                         throw e
                     }
                     if (length < 0) break
-                    if (length == 0) continue
+                    if (length == 0 || length > DnsPacketCodec.MAX_TUN_PACKET_BYTES) continue
 
                     val packetCopy = buffer.copyOf(length)
+                    if (!packetDispatchPermits.tryAcquire()) {
+                        // Drop excess packets under burst load to protect memory and sockets
+                        continue
+                    }
                     launch {
-                        handleTunPacket(packetCopy, length, output)
+                        try {
+                            handleTunPacket(packetCopy, length, output)
+                        } finally {
+                            packetDispatchPermits.release()
+                        }
                     }
                 }
             } catch (_: Throwable) {
                 // Expected when VPN FD closes on stop/revoke
             } finally {
-                isTunnelLoopAlive = false
-                if (vpnInterface === pfd) {
-                    isRunning = false
-                    app.webCoordinator.setVpnRunning(false)
+                synchronized(tunnelLifecycleLock) {
+                    if (vpnInterface === pfd) {
+                        isTunnelLoopAlive = false
+                        isRunning = false
+                        runCatching { vpnInterface?.close() }
+                        vpnInterface = null
+                        app.webCoordinator.setVpnRunning(false)
+                    }
                 }
             }
         }
@@ -411,6 +455,10 @@ class WebGuardVpnService : VpnService() {
         length: Int,
         output: FileOutputStream
     ) {
+        if (length <= 0 || length > packet.size || length > DnsPacketCodec.MAX_TUN_PACKET_BYTES) {
+            return
+        }
+
         // Reject DoT/DoH TCP attempts immediately so Android/Chrome fall back to UDP/53
         val tcpRst = DnsPacketCodec.buildTcpRstIfApplicable(packet, length)
         if (tcpRst != null) {
@@ -426,6 +474,7 @@ class WebGuardVpnService : VpnService() {
         }
 
         val parsed = DnsPacketCodec.parseUdpDnsPacket(packet, length) ?: return
+        if (parsed.queryDomain.isBlank()) return
         val coordinator = (application as StillnessApplication).webCoordinator
         coordinator.recordQueryProcessed()
 
@@ -473,27 +522,48 @@ class WebGuardVpnService : VpnService() {
     }
 
     private fun forwardDnsQuery(dnsQuery: ByteArray): ByteArray? {
+        if (dnsQuery.size !in 12..DnsPacketCodec.MAX_DNS_QUERY_BYTES) return null
         val dnsServers = getUpstreamDnsCached()
         for (server in dnsServers) {
             val reply = querySingleUpstream(server, dnsQuery)
             if (reply != null) return reply
         }
+        Log.w(TAG, "Upstream DNS forwarding failed across ${dnsServers.size} resolvers.")
         return null
     }
 
     private fun querySingleUpstream(server: InetAddress, dnsQuery: ByteArray): ByteArray? {
+        if (server.isLoopbackAddress || server.isAnyLocalAddress || server.isMulticastAddress) {
+            return null
+        }
         return runCatching {
             DatagramSocket().use { socket ->
-                protect(socket)
+                if (!protect(socket)) {
+                    Log.w(TAG, "Failed to protect upstream DNS socket; aborting query.")
+                    return@runCatching null
+                }
                 socket.soTimeout = UPSTREAM_TIMEOUT_MS
+                socket.connect(server, 53)
                 val outPacket = DatagramPacket(dnsQuery, dnsQuery.size, server, 53)
                 socket.send(outPacket)
 
-                val receiveBuffer = ByteArray(2048)
+                val receiveBuffer = ByteArray(DnsPacketCodec.MAX_DNS_RESPONSE_BYTES)
                 val inPacket = DatagramPacket(receiveBuffer, receiveBuffer.size)
                 socket.receive(inPacket)
-                receiveBuffer.copyOf(inPacket.length)
+                val receivedLength = inPacket.length
+                if (receivedLength !in 12..receiveBuffer.size) {
+                    Log.w(TAG, "Rejected upstream DNS reply with invalid length.")
+                    return@runCatching null
+                }
+                val reply = receiveBuffer.copyOf(receivedLength)
+                if (!DnsPacketCodec.isValidDnsResponse(dnsQuery, reply)) {
+                    Log.w(TAG, "Rejected malformed or mismatched upstream DNS response.")
+                    return@runCatching null
+                }
+                reply
             }
+        }.onFailure { error ->
+            Log.w(TAG, "Upstream DNS query error: ${error.javaClass.simpleName}")
         }.getOrNull()
     }
 
@@ -527,7 +597,7 @@ class WebGuardVpnService : VpnService() {
                 val linkProps = cm.getLinkProperties(network) ?: continue
                 val isPreferred = (network == activeNet) || validated
                 for (dns in linkProps.dnsServers) {
-                    if (dns.isLoopbackAddress) continue
+                    if (dns.isLoopbackAddress || dns.isAnyLocalAddress || dns.isMulticastAddress) continue
                     if (dns is Inet4Address) {
                         if (isPreferred) activeV4.add(dns) else otherV4.add(dns)
                     } else if (dns is Inet6Address) {
@@ -536,16 +606,20 @@ class WebGuardVpnService : VpnService() {
                 }
             }
         }
-        val result = ArrayList<InetAddress>(10)
+        val result = ArrayList<InetAddress>(14)
         result.addAll(activeV4)
         runCatching { result.add(InetAddress.getByName("1.1.1.1")) }
+        runCatching { result.add(InetAddress.getByName("1.0.0.1")) }
         runCatching { result.add(InetAddress.getByName("8.8.8.8")) }
+        runCatching { result.add(InetAddress.getByName("8.8.4.4")) }
+        runCatching { result.add(InetAddress.getByName("9.9.9.9")) }
         result.addAll(otherV4)
         if (currentTunnelHasIpv6) {
             result.addAll(activeV6)
             result.addAll(otherV6)
             runCatching { result.add(InetAddress.getByName("2606:4700:4700::1111")) }
             runCatching { result.add(InetAddress.getByName("2001:4860:4860::8888")) }
+            runCatching { result.add(InetAddress.getByName("2620:fe::fe")) }
         }
         return result.distinct()
     }
@@ -637,6 +711,12 @@ class WebGuardVpnService : VpnService() {
         if (ipv6Now != currentTunnelHasIpv6 || publicDnsNow != routedUnderlyingPublicDns) {
             serviceScope.launch {
                 synchronized(tunnelLifecycleLock) {
+                    if (!isVpnConsentGranted(this@WebGuardVpnService)) {
+                        Log.w(TAG, "VPN consent lost on network change; tearing down tunnel.")
+                        teardownTunnelInternal()
+                        stopSelf()
+                        return@synchronized
+                    }
                     if (isRunning && (ipv6Now != currentTunnelHasIpv6 || publicDnsNow != routedUnderlyingPublicDns)) {
                         teardownTunnelInternal()
                         establishAndRunTunnel()
@@ -689,6 +769,9 @@ class WebGuardVpnService : VpnService() {
     private fun teardownTunnelInternal() {
         isRunning = false
         isTunnelLoopAlive = false
+        cachedUpstreamDns = emptyList()
+        cachedUpstreamAtMs = 0L
+        routedUnderlyingPublicDns = emptySet()
         tunnelJob?.cancel()
         tunnelJob = null
         runCatching { vpnInterface?.close() }

@@ -178,14 +178,25 @@ class BreakLockActivity : FragmentActivity() {
         if (!isChangingConfigurations) {
             val pm = getSystemService(POWER_SERVICE) as? android.os.PowerManager
             if (pm?.isInteractive != false) {
-                (application as StillnessApplication).coordinator.clearDailyLimitPresentation()
+                val app = application as StillnessApplication
+                if (isDailyLimitOnly(app)) {
+                    app.coordinator.clearDailyLimitPresentation()
+                }
                 finish()
             }
         }
     }
 
+    private fun isDailyLimitOnly(app: StillnessApplication): Boolean {
+        val live = app.coordinator.liveState.value
+        val web = app.webCoordinator.webLiveState.value
+        return !live.isOnBreak && !web.isOnWebBreak && live.isDailyOpenLimitLocked
+    }
+
     private fun goHome(app: StillnessApplication) {
-        app.coordinator.clearDailyLimitPresentation()
+        if (isDailyLimitOnly(app)) {
+            app.coordinator.clearDailyLimitPresentation()
+        }
         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK

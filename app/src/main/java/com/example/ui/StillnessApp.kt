@@ -11,6 +11,9 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -279,6 +282,10 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                 NavHost(
                     navController = navController,
                     startDestination = StillnessRoutes.ROUTE_DASHBOARD,
+                    enterTransition = { fadeIn(animationSpec = tween(220)) },
+                    exitTransition = { fadeOut(animationSpec = tween(180)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+                    popExitTransition = { fadeOut(animationSpec = tween(180)) },
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(StillnessRoutes.ROUTE_DASHBOARD) {
@@ -341,7 +348,6 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onUpdateWebSessionLimit = viewModel::updateWebSessionLimit,
                             onUpdateWebBreakDuration = viewModel::updateWebBreakDuration,
                             onStartManualWebSession = viewModel::startManualWebSession,
-                            onStopActiveWebSession = viewModel::stopActiveWebSession,
                             onOpenNetworkSettings = { openWirelessSettings(context) }
                         )
                     }
@@ -374,8 +380,19 @@ fun StillnessApp(viewModel: WellnessViewModel) {
                             onToggleVibrateOnBreak = viewModel::toggleVibrateOnBreak,
                             onToggleSoundOnBreak = viewModel::toggleSoundOnBreak,
                             onToggleLiveTimerNotification = viewModel::toggleLiveTimerNotification,
+                            onToggleGrayscaleSelectedApps = viewModel::toggleGrayscaleSelectedApps,
+                            onOpenDeveloperSettings = { openDeveloperOptions(context) },
+                            onRefreshGrayscalePermission = {
+                                viewModel.refreshPermissions()
+                                val granted = com.example.domain.PermissionChecker.isWriteSecureSettingsGranted(context)
+                                Toast.makeText(
+                                    context,
+                                    if (granted) "Grayscale permission granted!" else "Permission not granted yet — run the ADB command first.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
                             onTestBreak = viewModel::triggerTestBreak,
-                            onClearHistory = viewModel::clearBreakHistory,
+                            onClearHistory = viewModel::clearAllHistory,
                             onOpenManufacturerSettings = { viewModel.openManufacturerSettings(context) },
                             onRequestBatteryOptimization = { viewModel.requestBatteryOptimization(context) },
                             onTestWatchdog = { viewModel.triggerWatchdogPing(context) },
@@ -441,6 +458,18 @@ private fun openAppBatteryDetails(context: Context) {
 
 private fun openWirelessSettings(context: Context) {
     val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(intent) }.isFailure) {
+        val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(fallback) }
+    }
+}
+
+private fun openDeveloperOptions(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     if (runCatching { context.startActivity(intent) }.isFailure) {

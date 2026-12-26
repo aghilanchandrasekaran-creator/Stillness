@@ -20,9 +20,9 @@ class StillnessDeviceAdminReceiver : DeviceAdminReceiver() {
             webLiveState?.isOnWebBreak == true
 
         return if (breakActive) {
-            "An eye-rest break is currently in progress! Stillness protects your focus by disallowing uninstallation until the break ends."
+            "A break is currently in progress. Stillness Device Admin only adds a confirmation step — you can still deactivate it here in Settings at any time. It cannot prevent force-stop or uninstall."
         } else {
-            "Deactivating Stillness as a device administrator removes anti-uninstall protection during focus breaks."
+            "Deactivating Stillness as a device administrator removes the extra confirmation step in Settings. It can be re-enabled anytime and does not prevent force-stop or uninstall."
         }
     }
 

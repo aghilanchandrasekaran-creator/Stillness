@@ -7,14 +7,15 @@ Stillness is designed as a personal self-management aid. It is not tamper-proof 
 ## What it does
 
 - Monitor only the apps you select.
-- Enforce a continuous-use session limit.
+- Enforce a continuous-use session limit with a configurable grace-period reset.
 - Start a timed eye-rest break when a session ends.
 - Set a daily open limit for selected apps.
+- Optional grayscale mode for selected apps (requires ADB-granted `WRITE_SECURE_SETTINGS`).
 - Show an optional live timer notification.
 - Customize the break message, sound, vibration, eye-care tips, theme, and accent color.
 - View local usage and break analytics.
 - Persist settings and usage history locally on the device.
-- Optionally filter configured website domains with Web Shield.
+- Optionally filter configured whole website domains with Web Shield.
 
 ## Web Shield
 
@@ -32,8 +33,8 @@ Web Shield forwards DNS queries to the device's available DNS servers and public
 
 Stillness is local-first:
 
-- Settings are stored with Android DataStore.
-- Usage sessions, break history, and website rules are stored with Room.
+- Settings are stored in app-private Android DataStore (`stillness_prefs`, unencrypted).
+- Usage sessions, break history, and website rules are stored in app-private Room (`stillness_local.db`, unencrypted).
 - There is no account or cloud synchronization.
 - There is no visible advertising or analytics service.
 - Break screens use secure-window flags to discourage screenshots.
@@ -54,11 +55,14 @@ Stillness may request the following access:
 | VPN consent | Establish the local Web Shield VPN |
 | Battery optimization exemption | Improve monitoring reliability on some devices |
 | Exact alarms | Support watchdog recovery where Android allows it |
-| Optional Device Administrator | Add user-visible friction against impulsive removal |
+| Optional Device Administrator | Adds a confirmation step before deactivation in Settings |
+| `WRITE_SECURE_SETTINGS` (ADB-only, optional) | Enables global system color-correction (grayscale) mode while inside selected apps |
 
 Stillness does not request Accessibility Service permission and does not read screen contents.
 
-Device Administrator is only a best-effort deterrent. A user can still disable permissions, force-stop, uninstall, or otherwise bypass the app. Stillness should not be used where tamper resistance is required.
+Optional Grayscale Mode toggles Android's global system color-correction setting (`accessibility_display_daltonizer`) when a selected app is open. Because `WRITE_SECURE_SETTINGS` is a protected system permission that cannot be granted through a standard Android dialog, users must grant it manually over ADB. If Stillness is force-stopped while grayscale is active, colors restore on the next launch (or immediately once permission is re-granted). Apps requesting or relying on `WRITE_SECURE_SETTINGS` may face Play Store policy review risks for public distribution.
+
+Device Administrator declares no device-lock or wipe policies. It only adds a confirmation step before deactivation and can be deactivated at any time via Android Settings. It cannot prevent force-stop or uninstall. Stillness should not be used where tamper resistance is required.
 
 ## First-time setup
 
